@@ -15,6 +15,17 @@ export function setProvider(p: LLMProvider | null) {
   override = p;
 }
 
+/**
+ * The study chat always uses Anthropic Sonnet, including web search, even when
+ * LLM_PROVIDER points at Gemini or Groq. Tests still inject setProvider.
+ */
+export function getStudyProvider(): LLMProvider {
+  if (override) return override;
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) throw new LLMUnavailableError("Set ANTHROPIC_API_KEY. The study chat uses Claude Sonnet.");
+  return anthropicProvider(key);
+}
+
 export function getProvider(): LLMProvider {
   if (override) return override;
   if (cached) return cached;

@@ -8,6 +8,11 @@ export interface LLMRequest {
   /** JSON Schema the output must follow. Omit for plain text. */
   jsonSchema?: object;
   temperature?: number;
+  /**
+   * Anthropic server-side web search. The study chat sets this for general
+   * questions only. Other providers ignore it.
+   */
+  webSearch?: boolean;
 }
 
 export interface LLMProvider {

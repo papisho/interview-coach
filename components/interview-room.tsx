@@ -26,6 +26,10 @@ interface Result {
 
 const MODE_LABEL = { mini: "Mini mock", cumulative: "Cumulative mock", fde: "FDE customer scenario" } as const;
 
+function joinSpeech(finalText: string, interim: string) {
+  return [finalText.trim(), interim.trim()].filter(Boolean).join(" ");
+}
+
 export function InterviewRoom({
   project,
   mode,
@@ -41,13 +45,29 @@ export function InterviewRoom({
   const [progress, setProgress] = useState({ q: 1, total: 0 });
   const [phase, setPhase] = useState<"idle" | "starting" | "speaking" | "your-turn" | "thinking" | "done">("idle");
   const [voiceOn, setVoiceOn] = useState(true);
-  const [typed, setTyped] = useState("");
+  const [answer, setAnswer] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [scorecard, setScorecard] = useState<Scorecard | null>(null);
   const [results, setResults] = useState<Result[]>([]);
   const stt = useSpeechToText();
   const bottom = useRef<HTMLDivElement>(null);
+  const answerRef = useRef("");
+  const editingRef = useRef(false);
   const voiceRef = useRef(voiceOn);
+
+  function writeAnswer(value: string) {
+    answerRef.current = value;
+    setAnswer(value);
+  }
+
+  // Voice, including words still being recognized, lands in the same box the user can edit.
+  useEffect(() => {
+    if (!stt.listening || editingRef.current) return;
+    const spoken = joinSpeech(stt.text, stt.interim);
+    if (spoken === answerRef.current) return;
+    answerRef.current = spoken;
+    setAnswer(spoken);
+  }, [stt.listening, stt.text, stt.interim]);
   useEffect(() => {
     voiceRef.current = voiceOn;
   }, [voiceOn]);
@@ -88,12 +108,41 @@ export function InterviewRoom({
     }
   }
 
-  async function submit(answer: string) {
-    if (!id || !answer.trim()) return;
+  function stopMicToEdit() {
+    if (!stt.listening) return;
+    editingRef.current = true;
+    const committed = joinSpeech(stt.text, stt.interim) || answerRef.current;
+    writeAnswer(committed);
+    stt.setText(committed);
+    stt.stop();
+  }
+
+  function continueAnswering() {
+    stopSpeaking();
+    editingRef.current = false;
+    stt.setText(answerRef.current);
+    stt.start();
+  }
+
+  function clearAnswer() {
+    editingRef.current = false;
+    stt.stop();
+    stt.reset();
+    writeAnswer("");
+  }
+
+  function answerToSend() {
+    if (stt.listening && !editingRef.current) return joinSpeech(stt.text, stt.interim).trim();
+    return answerRef.current.trim();
+  }
+
+  async function submit(answerText: string) {
+    const spoken = answerText.trim();
+    if (!id || !spoken) return;
     stt.stop();
     stopSpeaking();
-    setTurns((t) => [...t, { role: "candidate", text: answer, kind: "answer" }]);
-    setTyped("");
+    setTurns((t) => [...t, { role: "candidate", text: spoken, kind: "answer" }]);
+    writeAnswer("");
     stt.reset();
     setPhase("thinking");
     setError(null);
@@ -105,7 +154,7 @@ export function InterviewRoom({
         total: number;
         scorecard: Scorecard | null;
         results?: Result[];
-      }>("/api/interview", { action: "turn", id, answer });
+      }>("/api/interview", { action: "turn", id, answer: spoken });
       setProgress({ q: Math.min(r.qIndex + 1, r.total), total: r.total });
       await sayAll(r.say);
       if (r.done) {
@@ -116,7 +165,8 @@ export function InterviewRoom({
     } catch (e) {
       // Keep the answer so it can be retried.
       setTurns((t) => t.slice(0, -1));
-      setTyped(answer);
+      writeAnswer(spoken);
+      stt.setText(spoken);
       setError(e);
       setPhase("your-turn");
     }
@@ -138,8 +188,6 @@ export function InterviewRoom({
     }
   }
 
-  const liveAnswer = (stt.text + (stt.interim ? ` ${stt.interim}` : "")).trim();
-
   if (phase === "idle") {
     return (
       <div className="card mx-auto max-w-xl space-y-4 text-center">
@@ -147,8 +195,9 @@ export function InterviewRoom({
         <div>
           <div className="text-lg font-semibold">{MODE_LABEL[mode]} with Marlowe</div>
           <p className="mt-1 text-sm text-muted">
-            Marlowe asks out loud, you answer by voice (or by typing). If your answer is vague Marlowe digs deeper, then
-            gives you feedback before the next question. Use Chrome or Edge for voice and allow the microphone.
+            Marlowe asks out loud, you answer by voice (or by typing), and you can fix a word before it is sent. If your
+            answer is vague Marlowe digs deeper, then gives you feedback before the next question. On a laptop, open this
+            page in Microsoft Edge and allow the microphone.
           </p>
         </div>
         <label className="flex items-center justify-center gap-2 text-sm">
@@ -229,57 +278,60 @@ export function InterviewRoom({
 
       {phase === "your-turn" && (
         <div className="card sticky bottom-4 space-y-3 shadow-lg">
-          {stt.supported ? (
-            <div className="space-y-3">
-              {(stt.listening || liveAnswer) && (
-                <div className="min-h-[60px] rounded-xl bg-[#f4f2ec] p-3 text-sm">
-                  {liveAnswer || <span className="text-muted">Listening…</span>}
-                </div>
-              )}
-              <div className="flex flex-wrap gap-2">
-                {!stt.listening ? (
-                  <button className="btn-primary" onClick={() => { stopSpeaking(); stt.start(); }}>
-                    🎙 {liveAnswer ? "Continue answering" : "Start answering"}
-                  </button>
-                ) : (
-                  <button className="btn-danger" onClick={() => submit(liveAnswer)}>
-                    ■ Done, send answer
-                  </button>
-                )}
-                {!stt.listening && liveAnswer && (
-                  <>
-                    <button className="btn-ghost" onClick={() => submit(liveAnswer)}>
-                      Send answer
-                    </button>
-                    <button className="btn-ghost" onClick={() => stt.reset()}>
-                      Clear
-                    </button>
-                  </>
-                )}
-              </div>
-              {stt.error && <p className="text-xs text-bad">{stt.error}</p>}
-            </div>
-          ) : (
-            <p className="text-xs text-muted">Voice input needs Chrome or Edge. You can type instead.</p>
-          )}
-          <details open={!stt.supported || !!typed}>
-            <summary className="cursor-pointer text-sm text-muted">Type instead</summary>
-            <div className="mt-2 flex gap-2">
-              <textarea
-                className="input"
-                rows={3}
-                value={typed}
-                onChange={(e) => setTyped(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(typed);
-                }}
-                placeholder="Type your answer (Ctrl+Enter to send)"
-              />
-              <button className="btn-primary self-end" onClick={() => submit(typed)} disabled={!typed.trim()}>
-                Send
+          <textarea
+            className="input min-h-[96px] resize-y"
+            rows={4}
+            aria-label="Your answer"
+            value={answer}
+            onFocus={stopMicToEdit}
+            onChange={(e) => {
+              editingRef.current = true;
+              if (stt.listening) stt.stop();
+              writeAnswer(e.target.value);
+              stt.setText(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(answerToSend());
+            }}
+            placeholder={
+              stt.listening
+                ? "Listening… click here to correct a word"
+                : "Your answer. Speak, or type here. Ctrl+Enter to send."
+            }
+          />
+          <div className="flex flex-wrap gap-2">
+            {stt.supported && !stt.listening && (
+              <button className="btn-primary" onClick={continueAnswering}>
+                🎙 {answer.trim() ? "Continue answering" : "Start answering"}
               </button>
-            </div>
-          </details>
+            )}
+            {stt.supported && stt.listening && (
+              <button className="btn-danger" onClick={() => submit(answerToSend())}>
+                ■ Done, send answer
+              </button>
+            )}
+            {!stt.listening && (
+              <button
+                className={stt.supported ? "btn-ghost" : "btn-primary"}
+                onClick={() => submit(answer)}
+                disabled={!answer.trim()}
+              >
+                Done, send answer
+              </button>
+            )}
+            {(answer || stt.listening) && (
+              <button className="btn-ghost" onClick={clearAnswer}>
+                Clear
+              </button>
+            )}
+          </div>
+          {stt.supported ? (
+            stt.error && <p className="text-xs text-bad">{stt.error}</p>
+          ) : (
+            <p className="text-xs text-muted">
+              Voice input isn&apos;t available here. Open this page in Microsoft Edge and allow the microphone, or type your answer.
+            </p>
+          )}
           <ErrorNote error={error} />
         </div>
       )}

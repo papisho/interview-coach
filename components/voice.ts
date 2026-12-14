@@ -25,6 +25,9 @@ function makeRecognition(): Recognition | null {
 
 const noopSubscribe = () => () => {};
 
+const EDGE_VOICE_HINT =
+  "Speech recognition can't run in this browser. Open this page in Microsoft Edge and allow the microphone, or type your answer.";
+
 export function useSpeechToText() {
   const supported = useSyncExternalStore(noopSubscribe, () => Boolean(makeRecognition()), () => false);
   const [listening, setListening] = useState(false);
@@ -44,11 +47,13 @@ export function useSpeechToText() {
   const start = useCallback(() => {
     const r = makeRecognition();
     if (!r) return;
+    const prev = rec.current;
     setError("");
     r.continuous = true;
     r.interimResults = true;
     r.lang = "en-US";
     r.onresult = (e) => {
+      if (rec.current !== r) return;
       let interimNow = "";
       let finals = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -60,15 +65,25 @@ export function useSpeechToText() {
       setInterim(interimNow);
     };
     r.onerror = (e) => {
+      if (rec.current !== r) return;
       if (e.error === "not-allowed") {
         setError("Microphone permission was denied. Allow it in the browser, or type your answer.");
         wanted.current = false;
+        setListening(false);
+      } else if (e.error === "network" || e.error === "service-not-allowed") {
+        // Brave on a laptop reports this when its speech service is unreachable.
+        // Do not restart recognition; Edge is the laptop path that works.
+        wanted.current = false;
+        setListening(false);
+        setInterim("");
+        setError(EDGE_VOICE_HINT);
       } else if (e.error !== "no-speech" && e.error !== "aborted") {
         setError(`Speech recognition error: ${e.error}`);
       }
     };
     // Chrome ends recognition after a pause; restart while the user still wants to talk.
     r.onend = () => {
+      if (rec.current !== r) return;
       if (wanted.current) {
         try {
           r.start();
@@ -81,15 +96,25 @@ export function useSpeechToText() {
       }
     };
     rec.current = r;
+    // Abort the previous session only after this one is current, so its onend
+    // cannot restart it or clear the new session.
+    prev?.abort();
     wanted.current = true;
-    r.start();
-    setListening(true);
+    setInterim("");
+    try {
+      r.start();
+      setListening(true);
+    } catch {
+      wanted.current = false;
+      setListening(false);
+    }
   }, []);
 
   const stop = useCallback(() => {
     wanted.current = false;
     rec.current?.stop();
     setListening(false);
+    setInterim("");
   }, []);
 
   const reset = useCallback(() => {
@@ -103,28 +128,74 @@ export function useSpeechToText() {
 // ---------- text-to-speech ----------
 
 let currentAudio: HTMLAudioElement | null = null;
+let speakGeneration = 0;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+let voicesReady: Promise<void> | null = null;
 
 export function stopSpeaking() {
+  speakGeneration += 1;
   currentAudio?.pause();
   currentAudio = null;
   if (typeof window !== "undefined") window.speechSynthesis?.cancel();
 }
 
-function pickBrowserVoice(): SpeechSynthesisVoice | undefined {
-  const voices = window.speechSynthesis.getVoices().filter((v) => v.lang.startsWith("en"));
+function englishVoices(voices: SpeechSynthesisVoice[]) {
+  return voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
+}
+
+/** English Microsoft voice whose name contains Natural or Online (Edge neural voices). */
+function preferredMicrosoftVoice(voices: SpeechSynthesisVoice[]) {
+  return englishVoices(voices).find((v) => /microsoft/i.test(v.name) && /natural|online/i.test(v.name));
+}
+
+/** A browser voice good enough to skip Google Cloud TTS. */
+function naturalVoice(voices: SpeechSynthesisVoice[]) {
   return (
-    voices.find((v) => /Natural|Neural/i.test(v.name)) ??
-    voices.find((v) => /Google US English/i.test(v.name)) ??
-    voices.find((v) => v.lang === "en-US") ??
-    voices[0]
+    preferredMicrosoftVoice(voices) ??
+    englishVoices(voices).find((v) => /natural|online|neural/i.test(v.name))
   );
 }
 
-function speakBrowser(text: string): Promise<void> {
+function fallbackVoice(voices: SpeechSynthesisVoice[]) {
+  const english = englishVoices(voices);
+  return english.find((v) => /Google US English/i.test(v.name)) ?? english.find((v) => v.lang.toLowerCase() === "en-us") ?? english[0];
+}
+
+/**
+ * Wait until voiceschanged has a chance to run. Edge often loads local voices
+ * first and Microsoft Online (Natural) voices on a later event.
+ */
+function ensureVoices(): Promise<SpeechSynthesisVoice[]> {
+  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+  if (!synth) return Promise.resolve([]);
+  if (!voicesReady) {
+    voicesReady = new Promise<void>((resolve) => {
+      let settled = false;
+      let timer = 0;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        cachedVoices = synth.getVoices();
+        resolve();
+      };
+      const read = () => {
+        cachedVoices = synth.getVoices();
+        if (!settled && preferredMicrosoftVoice(cachedVoices)) finish();
+      };
+      synth.addEventListener("voiceschanged", read);
+      read();
+      if (!settled) timer = window.setTimeout(finish, cachedVoices.length ? 400 : 1000);
+    });
+  }
+  return voicesReady.then(() => cachedVoices);
+}
+
+function speakBrowser(text: string, voice?: SpeechSynthesisVoice): Promise<void> {
   return new Promise((resolve) => {
     if (!("speechSynthesis" in window)) return resolve();
     const u = new SpeechSynthesisUtterance(text);
-    const v = pickBrowserVoice();
+    const v = voice ?? fallbackVoice(window.speechSynthesis.getVoices());
     if (v) u.voice = v;
     u.rate = 1.02;
     u.onend = () => resolve();
@@ -133,30 +204,49 @@ function speakBrowser(text: string): Promise<void> {
   });
 }
 
-/** Speak with Google Cloud TTS when configured, otherwise the browser voice. */
+async function speakCloud(text: string): Promise<boolean> {
+  const res = await fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok || !res.headers.get("content-type")?.includes("audio")) return false;
+  const url = URL.createObjectURL(await res.blob());
+  const audio = new Audio(url);
+  currentAudio = audio;
+  await new Promise<void>((resolve) => {
+    audio.onended = () => resolve();
+    audio.onerror = () => resolve();
+    audio.onpause = () => resolve();
+    audio.play().catch(() => resolve());
+  });
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+/**
+ * Speak with an English Microsoft Natural/Online voice when the browser has one.
+ * Google Cloud TTS is only used when the browser has no natural or neural voice.
+ */
 export async function speak(text: string): Promise<void> {
   stopSpeaking();
+  const generation = speakGeneration;
+  let voice: SpeechSynthesisVoice | undefined;
   try {
-    const res = await fetch("/api/tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    if (res.ok && res.headers.get("content-type")?.includes("audio")) {
-      const url = URL.createObjectURL(await res.blob());
-      const audio = new Audio(url);
-      currentAudio = audio;
-      await new Promise<void>((resolve) => {
-        audio.onended = () => resolve();
-        audio.onerror = () => resolve();
-        audio.onpause = () => resolve();
-        audio.play().catch(() => resolve());
-      });
-      URL.revokeObjectURL(url);
-      return;
-    }
+    voice = naturalVoice(await ensureVoices());
   } catch {
-    // fall through to browser voice
+    voice = undefined;
   }
+  if (generation !== speakGeneration) return;
+  if (voice) {
+    await speakBrowser(text, voice);
+    return;
+  }
+  try {
+    if (await speakCloud(text)) return;
+  } catch {
+    // fall through to whatever browser voice exists
+  }
+  if (generation !== speakGeneration) return;
   await speakBrowser(text);
 }

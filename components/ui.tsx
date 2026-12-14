@@ -43,7 +43,7 @@ export function ErrorNote({ error }: { error: unknown }) {
   const e = error as ApiError;
   const hint =
     e.code === "no_ai"
-      ? "Add GEMINI_API_KEY to .env.local (free key at aistudio.google.com), then restart the dev server."
+      ? "Set LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY in .env.local (optional ANTHROPIC_MODEL_SMART and ANTHROPIC_MODEL_FAST), or add GEMINI_API_KEY, then restart. On a laptop, use Microsoft Edge for voice interviews."
       : e.code === "quota"
         ? "Wait a minute and try again. If it keeps happening, you may have hit the free daily limit (it resets at midnight Pacific)."
         : null;

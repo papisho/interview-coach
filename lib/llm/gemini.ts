@@ -79,16 +79,20 @@ export function geminiProvider(apiKey: string): LLMProvider {
 
       let sawQuota = false;
       for (const [i, model] of order.entries()) {
+        const t0 = Date.now();
         try {
           // The last candidate gets unlimited time so a slow-but-working model still answers.
-          return await call(model, req, i < order.length - 1 ? ATTEMPT_TIMEOUT_MS : undefined);
+          const text = await call(model, req, i < order.length - 1 ? ATTEMPT_TIMEOUT_MS : undefined);
+          console.log(`[llm] ${model} ok in ${Date.now() - t0}ms (${req.tier})`);
+          return text;
         } catch (err) {
           const kind = classify(err);
           if (kind === "fatal") throw err;
           if (kind === "not_found" && model === override) configured[req.tier] = undefined;
           if (kind === "quota") sawQuota = true;
           busyUntil.set(model, Date.now() + COOLDOWN_MS);
-          console.warn(`[llm] ${model} unavailable (${kind}); trying next model.`);
+          const detail = String((err as Error)?.message ?? err).slice(0, 160);
+          console.warn(`[llm] ${model} unavailable (${kind}) after ${Date.now() - t0}ms: ${detail}`);
         }
       }
       throw new LLMQuotaError(

@@ -1,9 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Knowledge bases and seed files are read from disk at request time.
+  outputFileTracingIncludes: {
+    "/**": ["./content/**/*"],
+  },
+  serverExternalPackages: ["@libsql/client"],
   turbopack: {
     rules: {
       "*.css": {

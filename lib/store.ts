@@ -2,6 +2,7 @@ import "server-only";
 import { all, one, run } from "./db";
 import { effectiveMastery, isoDay, updateMastery } from "./adaptive";
 import { cardId, newCardState, review, type ReviewRating } from "./srs";
+import type { RoleAnalysis } from "./role";
 import type { Grade, MasteryRow } from "./types";
 
 // ---------- mastery + attempts ----------
@@ -211,27 +212,25 @@ export async function setLessonStatus(project: string, unitId: string, status: "
 
 // ---------- target role ----------
 
-export interface RoleAnalysis {
-  company: string;
-  role: string;
-  roleType: string;
-  keySkills: string[];
-  emphasis: string[];
-  likelyQuestionThemes: string[];
-  projectAngles: { project: string; angle: string }[];
-}
+export type { RoleAnalysis } from "./role";
 
-export async function getTargetRole(): Promise<{ jd: string; analysis: RoleAnalysis | null } | null> {
-  const row = await one<{ jd: string; analysis_json: string | null }>("SELECT jd, analysis_json FROM target_role WHERE id = 1");
+export async function getTargetRole(): Promise<{ jd: string; resumeText: string | null; analysis: RoleAnalysis | null } | null> {
+  const row = await one<{ jd: string; analysis_json: string | null; resume_text: string | null }>(
+    "SELECT jd, analysis_json, resume_text FROM target_role WHERE id = 1",
+  );
   if (!row) return null;
-  return { jd: row.jd, analysis: row.analysis_json ? (JSON.parse(row.analysis_json) as RoleAnalysis) : null };
+  return {
+    jd: row.jd,
+    resumeText: row.resume_text ?? null,
+    analysis: row.analysis_json ? (JSON.parse(row.analysis_json) as RoleAnalysis) : null,
+  };
 }
 
-export async function setTargetRole(jd: string, analysis: RoleAnalysis | null) {
+export async function setTargetRole(jd: string, analysis: RoleAnalysis | null, resumeText: string | null) {
   await run(
-    `INSERT INTO target_role (id, jd, analysis_json, updated_at) VALUES (1, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET jd = excluded.jd, analysis_json = excluded.analysis_json, updated_at = excluded.updated_at`,
-    [jd, analysis ? JSON.stringify(analysis) : null, Date.now()],
+    `INSERT INTO target_role (id, jd, analysis_json, resume_text, updated_at) VALUES (1, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET jd = excluded.jd, analysis_json = excluded.analysis_json, resume_text = excluded.resume_text, updated_at = excluded.updated_at`,
+    [jd, analysis ? JSON.stringify(analysis) : null, resumeText, Date.now()],
   );
 }
 

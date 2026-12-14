@@ -1,6 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  initialSpeechSession,
+  planSpeechEnd,
+  planSpeechGiveUp,
+  planSpeechStart,
+  planSpeechStop,
+  shouldAbortOnDispose,
+  speechStartError,
+  type SpeechSession,
+} from "@/lib/speech-session";
 
 // ---------- speech-to-text (browser Web Speech API, free) ----------
 
@@ -35,25 +45,34 @@ export function useSpeechToText() {
   const [interim, setInterim] = useState("");
   const [error, setError] = useState("");
   const rec = useRef<Recognition | null>(null);
-  const wanted = useRef(false);
+  const accept = useRef<Recognition | null>(null);
+  const session = useRef<SpeechSession>(initialSpeechSession());
+  const beginRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     return () => {
-      wanted.current = false;
-      rec.current?.abort();
+      const current = rec.current;
+      const abort = shouldAbortOnDispose(session.current);
+      session.current = initialSpeechSession();
+      rec.current = null;
+      accept.current = null;
+      if (abort) current?.abort();
     };
   }, []);
 
-  const start = useCallback(() => {
+  beginRef.current = () => {
     const r = makeRecognition();
-    if (!r) return;
-    const prev = rec.current;
-    setError("");
+    if (!r) {
+      session.current = initialSpeechSession();
+      setListening(false);
+      setError(EDGE_VOICE_HINT);
+      return;
+    }
     r.continuous = true;
     r.interimResults = true;
     r.lang = "en-US";
     r.onresult = (e) => {
-      if (rec.current !== r) return;
+      if (accept.current !== r) return;
       let interimNow = "";
       let finals = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -65,15 +84,15 @@ export function useSpeechToText() {
       setInterim(interimNow);
     };
     r.onerror = (e) => {
-      if (rec.current !== r) return;
+      if (rec.current !== r || accept.current !== r) return;
       if (e.error === "not-allowed") {
+        session.current = planSpeechGiveUp(session.current);
         setError("Microphone permission was denied. Allow it in the browser, or type your answer.");
-        wanted.current = false;
         setListening(false);
       } else if (e.error === "network" || e.error === "service-not-allowed") {
         // Brave on a laptop reports this when its speech service is unreachable.
         // Do not restart recognition; Edge is the laptop path that works.
-        wanted.current = false;
+        session.current = planSpeechGiveUp(session.current);
         setListening(false);
         setInterim("");
         setError(EDGE_VOICE_HINT);
@@ -81,38 +100,81 @@ export function useSpeechToText() {
         setError(`Speech recognition error: ${e.error}`);
       }
     };
-    // Chrome ends recognition after a pause; restart while the user still wants to talk.
     r.onend = () => {
       if (rec.current !== r) return;
-      if (wanted.current) {
+      const end = planSpeechEnd(session.current);
+      session.current = end.session;
+      if (end.action === "restart-same") {
         try {
           r.start();
-        } catch {
+          accept.current = r;
+          setListening(true);
+        } catch (err) {
+          session.current = initialSpeechSession();
+          accept.current = null;
           setListening(false);
+          setInterim("");
+          setError(speechStartError(err));
         }
-      } else {
-        setListening(false);
-        setInterim("");
+        return;
       }
+      if (end.action === "start-new") {
+        beginRef.current();
+        return;
+      }
+      accept.current = null;
+      setListening(false);
+      setInterim("");
     };
     rec.current = r;
-    // Abort the previous session only after this one is current, so its onend
-    // cannot restart it or clear the new session.
-    prev?.abort();
-    wanted.current = true;
-    setInterim("");
+    accept.current = r;
     try {
       r.start();
       setListening(true);
-    } catch {
-      wanted.current = false;
+    } catch (err) {
+      session.current = initialSpeechSession();
+      rec.current = null;
+      accept.current = null;
       setListening(false);
+      setError(speechStartError(err));
     }
+  };
+
+  const start = useCallback(() => {
+    const plan = planSpeechStart(session.current);
+    session.current = plan.session;
+    setError("");
+    if (plan.action === "wait-for-end") {
+      // Drop late results from the session that is ending, and do not abort it.
+      accept.current = null;
+      if (plan.stopCurrent) {
+        try {
+          rec.current?.stop();
+        } catch {
+          // stop() can throw if the recognizer is already stopping.
+        }
+      }
+      // onend can fire inside stop() and start the queued session immediately.
+      if (session.current.queued) {
+        setListening(false);
+        setInterim("");
+      }
+      return;
+    }
+    beginRef.current();
   }, []);
 
   const stop = useCallback(() => {
-    wanted.current = false;
-    rec.current?.stop();
+    const plan = planSpeechStop(session.current);
+    session.current = plan.session;
+    accept.current = null;
+    if (plan.callStop) {
+      try {
+        rec.current?.stop();
+      } catch {
+        // Already stopping. Wait for onend; do not abort.
+      }
+    }
     setListening(false);
     setInterim("");
   }, []);

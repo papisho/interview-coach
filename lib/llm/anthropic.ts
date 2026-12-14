@@ -4,7 +4,7 @@ import { LLMQuotaError, type LLMProvider, type LLMRequest, type Tier } from "./t
 //
 // Sonnet (smart): interview route, coach route, lesson route, ai-eng route, quiz route,
 // target-role route, grade route when source is not a flashcard.
-// Haiku (fast): grade route flashcards, cards route.
+// Haiku (fast): grade route flashcards, cards route, target-role chat.
 //
 // Those routes already pass tier "smart" or "fast".
 const DEFAULT_MODELS: Record<Tier, string> = {

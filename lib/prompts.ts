@@ -1,6 +1,7 @@
 import "server-only";
 import { loadKnowledge } from "./content";
 import { projectMeta } from "./projects";
+import { resumeGapLines } from "./role";
 import { getTargetRole } from "./store";
 import type { ProjectId } from "./types";
 
@@ -28,9 +29,11 @@ export async function roleContext(): Promise<string> {
   const role = await getTargetRole();
   if (!role?.analysis) return "";
   const a = role.analysis;
+  const gaps = resumeGapLines(a);
   return (
     `\nTARGET ROLE: ${a.role} at ${a.company} (${a.roleType}). ` +
     `Key skills: ${a.keySkills.join(", ")}. Emphasis: ${a.emphasis.join("; ")}. ` +
+    (gaps.length ? `Resume gaps for this posting: ${gaps.join(" | ")}. ` : "") +
     `Tilt questions and coaching toward this role where it fits naturally.`
   );
 }

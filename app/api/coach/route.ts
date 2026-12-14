@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isoDay } from "@/lib/adaptive";
 import { aiErrorResponse, generateJSON, LLMQuotaError, LLMUnavailableError } from "@/lib/llm";
 import { CANDIDATE, RECRUITER_LENS } from "@/lib/prompts";
+import { resumeGapLines } from "@/lib/role";
 import { progressSnapshot, type Snapshot } from "@/lib/progress";
 import { cacheDelete, cacheGet, cacheSet, recentAttempts } from "@/lib/store";
 
@@ -36,6 +37,8 @@ function rulePlan(s: Snapshot): Plan {
   const next = s.projects.find((p) => p.nextUnitId);
   if (next) plan.push({ task: `Continue ${next.name} lessons`, minutes: 20, href: `/p/${next.id}/lessons/${next.nextUnitId}` });
   if (s.weakest[0]) plan.push({ task: `Drill your weakest topic: ${s.weakest[0].title} (${s.weakest[0].area})`, minutes: 10, href: s.weakest[0].href });
+  const gap = s.role?.weakSpots?.[0];
+  if (gap?.summary) plan.push({ task: `Target role gap: ${gap.summary}`, minutes: 10, href: "/target-role" });
   plan.push({ task: "Answer 3 AI Engineering questions out loud", minutes: 10, href: "/ai-engineering" });
   return {
     headline: s.weekAttempts ? `${s.weekAttempts} answers practised this week. Keep the streak going.` : "Fresh start: begin with the first lesson.",
@@ -71,13 +74,21 @@ export async function POST(request: Request) {
       interviews: s.interviews.map((i) => ({ project: i.project, mode: i.mode, score: Math.round(i.overall * 100), biggestGap: i.gap })),
       streakDays: s.streak,
       answersThisWeek: s.weekAttempts,
-      targetRole: s.role ? `${s.role.role} at ${s.role.company}: ${s.role.keySkills.join(", ")}` : "none set",
+      targetRole: s.role
+        ? {
+            title: `${s.role.role} at ${s.role.company}`,
+            keySkills: s.role.keySkills,
+            matchScore: s.role.matchScore ?? null,
+            resumeGaps: resumeGapLines(s.role),
+          }
+        : "none set",
     };
     const plan = await generateJSON({
       system: `You are the candidate's AI interview coach: an experienced AI engineer and recruiter. ${CANDIDATE} ${RECRUITER_LENS} Be specific, direct and motivating. Base everything on the data; do not invent progress.`,
       prompt:
         `PROGRESS DATA:\n${JSON.stringify(summary, null, 1)}\n\n` +
         `Write today's focus. Prioritise: overdue flashcards, weakest topics, unfinished lessons, mock-interview gaps, and anything the target role emphasises. ` +
+        `If resumeGaps is a non-empty list, one todayPlan task must name a specific gap from that list (a missing skill, thin evidence, or a change for this posting) and use href /target-role. ` +
         `Every href MUST be one of: ${allowed.join(", ")}`,
       schema: PlanSchema,
       tier: "smart",

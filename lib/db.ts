@@ -83,6 +83,7 @@ const SCHEMA = [
     id INTEGER PRIMARY KEY CHECK (id = 1),
     jd TEXT NOT NULL,
     analysis_json TEXT,
+    resume_text TEXT,
     updated_at INTEGER NOT NULL
   )`,
 ];
@@ -106,7 +107,12 @@ export async function db(): Promise<Client> {
   if (!client) client = makeClient();
   if (!ready) {
     const c = client;
-    ready = c.batch(SCHEMA, "write").then(() => undefined);
+    ready = (async () => {
+      await c.batch(SCHEMA, "write");
+      const info = await c.execute("PRAGMA table_info(target_role)");
+      const hasResume = info.rows.some((row) => String((row as { name?: string }).name) === "resume_text");
+      if (!hasResume) await c.execute("ALTER TABLE target_role ADD COLUMN resume_text TEXT");
+    })();
     ready.catch(() => {
       ready = null;
     });

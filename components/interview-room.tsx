@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import Link from "next/link";
 import { ErrorNote, ScorePill, Spinner, api } from "./ui";
 import { speak, stopSpeaking, useSpeechToText } from "./voice";
@@ -53,6 +53,7 @@ export function InterviewRoom({
   const bottom = useRef<HTMLDivElement>(null);
   const answerRef = useRef("");
   const editingRef = useRef(false);
+  const micIntentRef = useRef(false);
   const voiceRef = useRef(voiceOn);
 
   function writeAnswer(value: string) {
@@ -109,6 +110,11 @@ export function InterviewRoom({
   }
 
   function stopMicToEdit() {
+    // The mic button keeps focus from counting as an edit, so the session can restart.
+    if (micIntentRef.current) {
+      micIntentRef.current = false;
+      return;
+    }
     if (!stt.listening) return;
     editingRef.current = true;
     const committed = joinSpeech(stt.text, stt.interim) || answerRef.current;
@@ -117,18 +123,34 @@ export function InterviewRoom({
     stt.stop();
   }
 
-  function continueAnswering() {
+  function armMic(event: ReactPointerEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    micIntentRef.current = true;
+  }
+
+  function releaseMicIntent() {
+    window.setTimeout(() => {
+      micIntentRef.current = false;
+    }, 300);
+  }
+
+  function resumeSpeech(text: string) {
     stopSpeaking();
     editingRef.current = false;
-    stt.setText(answerRef.current);
+    micIntentRef.current = true;
+    writeAnswer(text);
+    stt.setText(text);
     stt.start();
+    releaseMicIntent();
+  }
+
+  function continueAnswering() {
+    resumeSpeech(answerRef.current);
   }
 
   function clearAnswer() {
-    editingRef.current = false;
-    stt.stop();
-    stt.reset();
-    writeAnswer("");
+    // The cleared box is the text speech appends to. Leftover recognition must not restore the old words.
+    resumeSpeech("");
   }
 
   function answerToSend() {
@@ -283,6 +305,13 @@ export function InterviewRoom({
             rows={4}
             aria-label="Your answer"
             value={answer}
+            onPointerDown={() => {
+              if (micIntentRef.current) {
+                micIntentRef.current = false;
+                return;
+              }
+              stopMicToEdit();
+            }}
             onFocus={stopMicToEdit}
             onChange={(e) => {
               editingRef.current = true;
@@ -301,17 +330,18 @@ export function InterviewRoom({
           />
           <div className="flex flex-wrap gap-2">
             {stt.supported && !stt.listening && (
-              <button className="btn-primary" onClick={continueAnswering}>
+              <button type="button" className="btn-primary" onPointerDown={armMic} onClick={continueAnswering}>
                 🎙 {answer.trim() ? "Continue answering" : "Start answering"}
               </button>
             )}
             {stt.supported && stt.listening && (
-              <button className="btn-danger" onClick={() => submit(answerToSend())}>
+              <button type="button" className="btn-danger" onClick={() => submit(answerToSend())}>
                 ■ Done, send answer
               </button>
             )}
             {!stt.listening && (
               <button
+                type="button"
                 className={stt.supported ? "btn-ghost" : "btn-primary"}
                 onClick={() => submit(answer)}
                 disabled={!answer.trim()}
@@ -320,7 +350,7 @@ export function InterviewRoom({
               </button>
             )}
             {(answer || stt.listening) && (
-              <button className="btn-ghost" onClick={clearAnswer}>
+              <button type="button" className="btn-ghost" onPointerDown={armMic} onClick={clearAnswer}>
                 Clear
               </button>
             )}

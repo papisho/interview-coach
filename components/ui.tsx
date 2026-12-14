@@ -43,7 +43,9 @@ export function ErrorNote({ error }: { error: unknown }) {
   const e = error as ApiError;
   const hint =
     e.code === "no_ai"
-      ? "Set LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY in .env.local (optional ANTHROPIC_MODEL_SMART and ANTHROPIC_MODEL_FAST), or add GEMINI_API_KEY, then restart. On a laptop, use Microsoft Edge for voice interviews."
+      ? e.message.includes("study chat")
+        ? "Add ANTHROPIC_API_KEY to .env.local and restart. The study chat uses Claude Sonnet on that key."
+        : "Set LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY in .env.local (optional ANTHROPIC_MODEL_SMART and ANTHROPIC_MODEL_FAST), or add GEMINI_API_KEY, then restart. On a laptop, use Microsoft Edge for voice interviews."
       : e.code === "quota"
         ? "Wait a minute and try again. If it keeps happening, you may have hit the free daily limit (it resets at midnight Pacific)."
         : null;

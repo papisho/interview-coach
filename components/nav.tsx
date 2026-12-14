@@ -49,6 +49,7 @@ export function Nav() {
     { href: "/", label: "Dashboard", active: pathname === "/" },
     { href: "/ai-engineering", label: "AI Engineering", active: pathname.startsWith("/ai-engineering") },
     { href: "/target-role", label: "Target Role", active: pathname.startsWith("/target-role") },
+    { href: "/study", label: "Study", active: pathname.startsWith("/study") },
   ];
 
   return (

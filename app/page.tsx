@@ -14,9 +14,11 @@ export default async function Dashboard() {
     <div className="space-y-6">
       {!ai && (
         <div className="rounded-xl border border-[#f3dfb8] bg-[#fdf6e9] px-4 py-3 text-sm">
-          <b>AI is off.</b> Lessons, grading and Marlowe need a free Gemini key: create one at aistudio.google.com/apikey, put
-          it in <code>.env.local</code> as <code>GEMINI_API_KEY</code>, and restart. Flashcards and the curated question bank
-          work without it.
+          <b>AI is off.</b> Lessons, grading and Marlowe need a key in <code>.env.local</code>, then a restart. For Claude,
+          set <code>LLM_PROVIDER=anthropic</code> and <code>ANTHROPIC_API_KEY</code> (optional{" "}
+          <code>ANTHROPIC_MODEL_SMART</code>, default claude-sonnet-5-5, and <code>ANTHROPIC_MODEL_FAST</code>, default
+          claude-haiku-5-5). Or add a free Gemini key as <code>GEMINI_API_KEY</code>. On a laptop, run voice interviews in
+          Microsoft Edge. Flashcards and the curated question bank work without AI.
         </div>
       )}
 

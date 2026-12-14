@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { anthropicProvider } from "./anthropic";
 import { geminiProvider } from "./gemini";
 import { groqProvider } from "./groq";
 import { LLMQuotaError, LLMUnavailableError, type LLMProvider, type Tier } from "./types";
@@ -18,7 +19,11 @@ export function getProvider(): LLMProvider {
   if (override) return override;
   if (cached) return cached;
   const choice = (process.env.LLM_PROVIDER || "gemini").toLowerCase();
-  if (choice === "groq" && process.env.GROQ_API_KEY) cached = groqProvider(process.env.GROQ_API_KEY);
+  if (choice === "anthropic") {
+    const key = process.env.ANTHROPIC_API_KEY;
+    if (!key) throw new LLMUnavailableError();
+    cached = anthropicProvider(key);
+  } else if (choice === "groq" && process.env.GROQ_API_KEY) cached = groqProvider(process.env.GROQ_API_KEY);
   else if (process.env.GEMINI_API_KEY) cached = geminiProvider(process.env.GEMINI_API_KEY);
   else if (process.env.GROQ_API_KEY) cached = groqProvider(process.env.GROQ_API_KEY);
   else throw new LLMUnavailableError();
@@ -26,7 +31,7 @@ export function getProvider(): LLMProvider {
 }
 
 export function aiConfigured(): boolean {
-  return Boolean(override || process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY);
+  return Boolean(override || process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY || process.env.ANTHROPIC_API_KEY);
 }
 
 /** Pull the first JSON object/array out of a model reply (tolerates code fences). */

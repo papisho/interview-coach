@@ -25,13 +25,13 @@ Requires Node 22+.
 
 ```powershell
 npm install
-Copy-Item .env.example .env.local   # then add GEMINI_API_KEY
+Copy-Item .env.example .env.local   # then add GEMINI_API_KEY, or LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY
 npm run dev
 ```
 
 Open http://localhost:3000. Without `APP_PASSWORD` the login is skipped locally. Progress is stored in `.data/coach.db`.
 
-**Voice** uses the browser's speech recognition (Chrome or Edge) for your answers. For Marlowe's voice, set `GOOGLE_TTS_API_KEY` (Google Cloud Text-to-Speech, free up to 1M characters/month, capped at 900k by default); without it the browser's built-in voice is used.
+**Voice.** On a laptop, open the app in Microsoft Edge and allow the microphone. Brave on a laptop cannot reach a speech service, so recognition stops instead of retrying, and you can type or edit the answer. The heard text is one editable box: focusing it stops the mic, Continue answering appends after your edit, and Done sends what is in the box. Marlowe speaks with Edge's English Natural or Online voice when the browser has one. Set `GOOGLE_TTS_API_KEY` (Google Cloud Text-to-Speech, free up to 1M characters/month, capped at 900k by default) for browsers that have no natural or neural voice; without a natural voice and without that key, the browser's built-in voice is used.
 
 ## Costs
 
@@ -42,12 +42,15 @@ Open http://localhost:3000. Without `APP_PASSWORD` the login is skipped locally.
 | Speech-to-text | Browser Web Speech API | $0 |
 | Turso + Vercel | Free tiers | $0 |
 
-To move off the free tier or switch providers, change env vars only: `LLM_PROVIDER=groq` + `GROQ_API_KEY`, or a paid Gemini key.
+To switch providers, change env vars only:
+
+- `LLM_PROVIDER=anthropic` plus `ANTHROPIC_API_KEY`. `ANTHROPIC_MODEL_SMART` defaults to `claude-sonnet-5-5` (interviews, coach, lessons, AI Engineering, quizzes, target role, and grading that is not a flashcard). `ANTHROPIC_MODEL_FAST` defaults to `claude-haiku-5-5` (flashcard grading and new card wording). If that model errors, the request fails. It is not retried on a smaller model.
+- `LLM_PROVIDER=groq` plus `GROQ_API_KEY`, or a paid Gemini key.
 
 ## Deploy (Vercel + Turso)
 
 1. Create a Turso database and token.
-2. Import this repo in Vercel and set `APP_PASSWORD`, `AUTH_SECRET`, `GEMINI_API_KEY`, `DATABASE_URL`, `DATABASE_AUTH_TOKEN` and optionally `GOOGLE_TTS_API_KEY`. Tables are created automatically on first request.
+2. Import this repo in Vercel and set `APP_PASSWORD`, `AUTH_SECRET`, `DATABASE_URL`, `DATABASE_AUTH_TOKEN`, and either `GEMINI_API_KEY` or `LLM_PROVIDER=anthropic` with `ANTHROPIC_API_KEY` (optional `ANTHROPIC_MODEL_SMART` and `ANTHROPIC_MODEL_FAST`). Optionally set `GOOGLE_TTS_API_KEY`. Tables are created automatically on first request.
 3. On Vercel the site refuses all access until `APP_PASSWORD` is set.
 
 ## Development

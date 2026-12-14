@@ -43,3 +43,8 @@ next-env.d.ts
 # local data
 /.data/
 !.env.example
+
+.vercel
+.env*
+
+!.env.example

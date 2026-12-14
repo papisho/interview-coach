@@ -90,7 +90,7 @@ export default async function LessonsPage({ params }: PageProps<"/p/[project]/le
 
       <aside className="space-y-4">
         <div className="card">
-          <div className="h-section mb-3">Topic mastery</div>
+          <div className="label-caps mb-3">Topic mastery</div>
           <ul className="space-y-3">
             {topics.map((t) => (
               <li key={t.id}>

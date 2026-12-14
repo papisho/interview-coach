@@ -43,17 +43,17 @@ export default async function UnitPage({ params }: PageProps<"/p/[project]/lesso
         </div>
 
         <section className="card">
-          <div className="h-section mb-2">1 · Technical deep-dive</div>
+          <div className="label-caps mb-2">1 · Technical deep-dive</div>
           <LessonBody project={project} unitId={unit.id} />
         </section>
 
         <section className="card border-l-4 border-l-accent">
-          <div className="h-section mb-2">2 · Recruiter lens</div>
+          <div className="label-caps mb-2">2 · Recruiter lens</div>
           <p className="text-[15px]">{unit.recruiterLens}</p>
         </section>
 
         <section className="space-y-3">
-          <div className="h-section">3 · Likely questions and how to answer them</div>
+          <div className="label-caps">3 · Likely questions and how to answer them</div>
           {unit.likelyQuestions.map((q, i) => (
             <PracticeQuestion
               key={i}
@@ -70,7 +70,7 @@ export default async function UnitPage({ params }: PageProps<"/p/[project]/lesso
         </section>
 
         <section className="space-y-3">
-          <div className="h-section">4 · Check your understanding</div>
+          <div className="label-caps">4 · Check your understanding</div>
           {unit.checkQuestions.map((q, i) => (
             <PracticeQuestion
               key={i}
@@ -97,7 +97,7 @@ export default async function UnitPage({ params }: PageProps<"/p/[project]/lesso
 
       <aside className="space-y-4">
         <div className="card">
-          <div className="h-section mb-3">This unit&apos;s topics</div>
+          <div className="label-caps mb-3">This unit&apos;s topics</div>
           <ul className="space-y-3">
             {unitTopics.map((t) => (
               <li key={t.id}>

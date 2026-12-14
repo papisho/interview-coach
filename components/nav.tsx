@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { PROJECTS } from "@/lib/projects";
 
 const SECTIONS = [
@@ -12,23 +12,31 @@ const SECTIONS = [
 ];
 
 const LAST_PROJECT = "coach:lastProject";
+const LAST_EVENT = "coach:lastProject";
+
+function subscribeLast(cb: () => void) {
+  window.addEventListener("storage", cb);
+  window.addEventListener(LAST_EVENT, cb);
+  return () => {
+    window.removeEventListener("storage", cb);
+    window.removeEventListener(LAST_EVENT, cb);
+  };
+}
+const readLast = () => localStorage.getItem(LAST_PROJECT) ?? "siftline";
 
 export function Nav() {
   const pathname = usePathname();
   const router = useRouter();
   const match = pathname.match(/^\/p\/([^/]+)(?:\/([^/]+))?/);
-  const [last, setLast] = useState<string>("siftline");
+  const last = useSyncExternalStore(subscribeLast, readLast, () => "siftline");
+  const current = match?.[1];
 
   useEffect(() => {
-    const saved = localStorage.getItem(LAST_PROJECT);
-    if (saved) setLast(saved);
-  }, []);
-  useEffect(() => {
-    if (match?.[1]) {
-      localStorage.setItem(LAST_PROJECT, match[1]);
-      setLast(match[1]);
+    if (current && localStorage.getItem(LAST_PROJECT) !== current) {
+      localStorage.setItem(LAST_PROJECT, current);
+      window.dispatchEvent(new Event(LAST_EVENT));
     }
-  }, [match?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [current]);
 
   if (pathname === "/login") return null;
 

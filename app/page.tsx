@@ -1,69 +1,160 @@
-import Image from "next/image";
+import Link from "next/link";
+import { aiConfigured } from "@/lib/llm";
+import { progressSnapshot } from "@/lib/progress";
+import { CoachPanel } from "@/components/coach-panel";
+import { MasteryBar, ScorePill } from "@/components/ui";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Dashboard() {
+  const s = await progressSnapshot();
+  const ai = aiConfigured();
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="space-y-6">
+      {!ai && (
+        <div className="rounded-xl border border-[#f3dfb8] bg-[#fdf6e9] px-4 py-3 text-sm">
+          <b>AI is off.</b> Lessons, grading and Marlowe need a free Gemini key: create one at aistudio.google.com/apikey, put
+          it in <code>.env.local</code> as <code>GEMINI_API_KEY</code>, and restart. Flashcards and the curated question bank
+          work without it.
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-4">
+        <Stat label="Day streak" value={s.streak} suffix={s.streak === 1 ? "day" : "days"} />
+        <Stat label="Answers this week" value={s.weekAttempts} />
+        <Stat label="Flashcards due" value={s.dueTotal} />
+        <Stat label="Mock interviews" value={s.interviews.length} />
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
+        <CoachPanel />
+
+        <div className="space-y-4">
+          <section className="card">
+            <div className="label-caps mb-3">Projects</div>
+            <ul className="space-y-4">
+              {s.projects.map((p) => (
+                <li key={p.id}>
+                  <div className="mb-1 flex items-center justify-between text-sm">
+                    <Link href={`/p/${p.id}/lessons`} className="font-medium hover:text-accent">
+                      {p.name}
+                    </Link>
+                    <span className="text-xs text-muted">
+                      {p.completed}/{p.units} units · {p.cards.due} due
+                    </span>
+                  </div>
+                  <MasteryBar score={p.mastery} attempts={p.practiced} />
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="card">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="label-caps">AI Engineering levels</span>
+              <Link href="/ai-engineering" className="text-xs text-accent">
+                Practise →
+              </Link>
+            </div>
+            <ul className="space-y-3">
+              {s.aiLevels.map((l) => (
+                <li key={l.id}>
+                  <div className="mb-1 text-sm">
+                    <b>{l.id}</b> {l.title}
+                  </div>
+                  <MasteryBar score={l.mastery} attempts={l.practiced} />
+                </li>
+              ))}
+            </ul>
+          </section>
         </div>
-      </main>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <section className="card">
+          <div className="label-caps mb-3">Weakest topics</div>
+          {s.weakest.length ? (
+            <ul className="space-y-2 text-sm">
+              {s.weakest.map((w) => (
+                <li key={w.key}>
+                  <Link href={w.href} className="flex items-center gap-2 hover:text-accent">
+                    <ScorePill score={w.score} />
+                    <span className="flex-1">{w.title}</span>
+                    <span className="text-xs text-muted">{w.area}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted">Answer a few questions and your weak spots will show up here.</p>
+          )}
+        </section>
+
+        <section className="card">
+          <div className="label-caps mb-3">FDE skills (customer scenarios)</div>
+          <ul className="space-y-3">
+            {s.fde.map((f) => (
+              <li key={f.key}>
+                <div className="mb-1 text-sm capitalize">{f.label}</div>
+                <MasteryBar score={f.score} attempts={f.attempts} />
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="card">
+          <div className="label-caps mb-3">Interview score trend</div>
+          {s.interviews.length ? (
+            <>
+              <div className="flex h-28 items-end gap-1.5">
+                {s.interviews.map((i, idx) => (
+                  <div
+                    key={idx}
+                    title={`${i.project} ${i.mode}: ${Math.round(i.overall * 100)}%`}
+                    className="flex-1 rounded-t-md bg-accent/80"
+                    style={{ height: `${Math.max(6, i.overall * 100)}%` }}
+                  />
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-muted">
+                Latest gap: {s.interviews[s.interviews.length - 1].gap || "(none)"}
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-muted">No mock interviews yet. Try a mini mock with Marlowe.</p>
+          )}
+        </section>
+      </div>
+
+      {s.role ? (
+        <p className="text-sm text-muted">
+          Tailoring to <b className="text-ink">{s.role.role}</b> at <b className="text-ink">{s.role.company}</b>.{" "}
+          <Link href="/target-role" className="text-accent">
+            Change
+          </Link>
+        </p>
+      ) : (
+        <p className="text-sm text-muted">
+          Applying somewhere specific?{" "}
+          <Link href="/target-role" className="text-accent">
+            Paste the job description
+          </Link>{" "}
+          and everything will tilt toward that role.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Stat({ label, value, suffix }: { label: string; value: number; suffix?: string }) {
+  return (
+    <div className="card">
+      <div className="text-3xl font-semibold tabular-nums">
+        {value}
+        {suffix && <span className="ml-1 text-sm font-normal text-muted">{suffix}</span>}
+      </div>
+      <div className="text-xs text-muted">{label}</div>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 // ---------- speech-to-text (browser Web Speech API, free) ----------
 
@@ -23,8 +23,10 @@ function makeRecognition(): Recognition | null {
   return Ctor ? new Ctor() : null;
 }
 
+const noopSubscribe = () => () => {};
+
 export function useSpeechToText() {
-  const [supported, setSupported] = useState(false);
+  const supported = useSyncExternalStore(noopSubscribe, () => Boolean(makeRecognition()), () => false);
   const [listening, setListening] = useState(false);
   const [finalText, setFinalText] = useState("");
   const [interim, setInterim] = useState("");
@@ -33,7 +35,6 @@ export function useSpeechToText() {
   const wanted = useRef(false);
 
   useEffect(() => {
-    setSupported(Boolean(makeRecognition()));
     return () => {
       wanted.current = false;
       rec.current?.abort();

@@ -39,8 +39,15 @@ export function LessonBody({ project, unitId }: { project: string; unitId: strin
   );
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let live = true;
+    api<{ markdown: string; depth: string }>("/api/lesson", { project, unitId, action: "body" })
+      .then((r) => live && setBody(r))
+      .catch((e) => live && setError(e))
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+  }, [project, unitId]);
 
   async function explain(mode: string) {
     setExtraLoading(mode);
@@ -79,7 +86,7 @@ export function LessonBody({ project, unitId }: { project: string; unitId: strin
       </div>
       {extra && (
         <div className="rounded-xl bg-[#f4f2ec] p-4">
-          <div className="h-section mb-2">{MODES.find((m) => m.id === extra.mode)?.label}</div>
+          <div className="label-caps mb-2">{MODES.find((m) => m.id === extra.mode)?.label}</div>
           <Markdown>{extra.markdown}</Markdown>
         </div>
       )}

@@ -95,7 +95,7 @@ export function GradeView({ grade, note }: { grade: Grade; note?: string }) {
       <p>{grade.feedback}</p>
       {grade.strengths.length > 0 && (
         <div>
-          <div className="h-section mb-1">What worked</div>
+          <div className="label-caps mb-1">What worked</div>
           <ul className="list-disc space-y-0.5 pl-5">
             {grade.strengths.map((s, i) => (
               <li key={i}>{s}</li>
@@ -105,7 +105,7 @@ export function GradeView({ grade, note }: { grade: Grade; note?: string }) {
       )}
       {grade.missing.length > 0 && (
         <div>
-          <div className="h-section mb-1">Missing or off</div>
+          <div className="label-caps mb-1">Missing or off</div>
           <ul className="list-disc space-y-0.5 pl-5">
             {grade.missing.map((s, i) => (
               <li key={i}>{s}</li>

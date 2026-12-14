@@ -3,6 +3,8 @@ import { rankModels, type ModelInfo } from "./models";
 import { LLMQuotaError, type LLMProvider, type LLMRequest, type Tier } from "./types";
 
 const COOLDOWN_MS = 5 * 60 * 1000;
+// An overloaded model can take ~35s just to say it is busy; give up sooner and try the next one.
+const ATTEMPT_TIMEOUT_MS = 25_000;
 
 export function geminiProvider(apiKey: string): LLMProvider {
   const ai = new GoogleGenAI({ apiKey });
@@ -33,11 +35,12 @@ export function geminiProvider(apiKey: string): LLMProvider {
     return discovered;
   }
 
-  async function call(model: string, req: LLMRequest) {
+  async function call(model: string, req: LLMRequest, timeoutMs?: number) {
     const res = await ai.models.generateContent({
       model,
       contents: req.prompt,
       config: {
+        ...(timeoutMs ? { abortSignal: AbortSignal.timeout(timeoutMs) } : {}),
         systemInstruction: req.system,
         temperature: req.temperature ?? 0.7,
         ...(req.jsonSchema ? { responseMimeType: "application/json", responseJsonSchema: req.jsonSchema } : {}),
@@ -57,9 +60,10 @@ export function geminiProvider(apiKey: string): LLMProvider {
       const order = [...all.filter((m) => (busyUntil.get(m) ?? 0) <= now), ...all.filter((m) => (busyUntil.get(m) ?? 0) > now)];
 
       let sawQuota = false;
-      for (const model of order) {
+      for (const [i, model] of order.entries()) {
         try {
-          return await call(model, req);
+          // The last candidate gets unlimited time so a slow-but-working model still answers.
+          return await call(model, req, i < order.length - 1 ? ATTEMPT_TIMEOUT_MS : undefined);
         } catch (err) {
           const kind = classify(err);
           if (kind === "fatal") throw err;
@@ -83,6 +87,7 @@ function classify(err: unknown): "quota" | "busy" | "not_found" | "fatal" {
   const status = (err as { status?: number }).status;
   const msg = String((err as Error)?.message ?? err);
   if (status === 429 || /RESOURCE_EXHAUSTED|"code":\s*429/.test(msg)) return "quota";
+  if ((err as Error)?.name === "AbortError" || (err as Error)?.name === "TimeoutError" || /aborted|timed? ?out/i.test(msg)) return "busy";
   if (status === 503 || status === 500 || /UNAVAILABLE|"code":\s*50[03]|overloaded|high demand/i.test(msg)) return "busy";
   if (status === 404 || /NOT_FOUND|"code":\s*404/.test(msg)) return "not_found";
   return "fatal";

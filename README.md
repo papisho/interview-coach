@@ -37,7 +37,7 @@ Open http://localhost:3000. Without `APP_PASSWORD` the login is skipped locally.
 
 | Service | Plan | Cost |
 |---|---|---|
-| Gemini API | Free tier (`gemini-flash-latest`, `gemini-flash-lite-latest`) | $0. Free-tier prompts may be used by Google to improve its models. |
+| Gemini API | Free tier (newest stable Flash + Flash-Lite, discovered automatically) | $0. Free-tier prompts may be used by Google to improve its models. |
 | Google Cloud TTS | Neural2 free tier, app caps usage below the limit | $0 |
 | Speech-to-text | Browser Web Speech API | $0 |
 | Turso + Vercel | Free tiers | $0 |

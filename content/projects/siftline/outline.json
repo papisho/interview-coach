@@ -1,0 +1,164 @@
+{
+  "project": "siftline",
+  "topics": [
+    {"id": "overview", "title": "Product and user", "summary": "News reader for AI, cyber and tech with grounded briefings, archive chat and a Threat Radar; bring-your-own LLM key."},
+    {"id": "architecture", "title": "Architecture and data flow", "summary": "Next.js 16 app with one catch-all API route, SQLite/Turso via libSQL, append-only migrations, RSS ingestion on open, timer or cron."},
+    {"id": "grounding", "title": "Grounded generation", "summary": "Model may only use titles, teasers, sources and dates; links come from DB records by ID; invalid IDs are dropped; JSON outputs validated."},
+    {"id": "chat", "title": "Ask Siftline archive chat", "summary": "Two LLM calls: plan search terms, deterministic keyword ranking to 40 stories, answer with exact/related/none and story IDs. Web search only on explicit opt-in."},
+    {"id": "radar", "title": "Threat Radar", "summary": "Groups coverage by CVE, enriches with KEV, EPSS and NVD, ranks with a fixed explainable formula and stack matching."},
+    {"id": "extraction", "title": "Entity extraction", "summary": "Keyless CVE regex and vendor gazetteer; optional LLM extraction of actors, malware, ATT&CK techniques with verbatim evidence spans."},
+    {"id": "injection", "title": "Prompt-injection defenses and red-team", "summary": "Sanitizing hidden chars, nonce wrapping, canary detection, link scrubbing; 6-case offline red-team 100% to 67%."},
+    {"id": "security", "title": "App security", "summary": "PBKDF2 600k, hashed single-use recovery, SSRF protection with connection-time DNS checks, DB-backed rate limits, ownership checks."},
+    {"id": "evals", "title": "Evals and honest metrics", "summary": "Extraction F1 on an 84-story draft gold set; what the numbers do and do not prove."}
+  ],
+  "units": [
+    {
+      "id": "u1-overview",
+      "title": "What Siftline is and who it is for",
+      "topicIds": ["overview"],
+      "objectives": ["Pitch Siftline in 30 seconds", "Name the three AI features and the bring-your-own-key model", "Explain why grounding was the core requirement"],
+      "recruiterLens": "Can you explain the product and user before the tech? Do you know why each feature exists?",
+      "likelyQuestions": [
+        {"q": "Walk me through Siftline.", "framework": "User → problem → what it does → one technical highlight → result", "sampleAnswer": "Siftline is a news reader I built for people who follow AI, security and tech news. It pulls RSS feeds, and on top of that it has three AI features: a daily briefing or LinkedIn draft, an archive chat called Ask Siftline, and a Threat Radar that ranks vulnerabilities against your own tech stack. The main design rule is that the model can only use the feed titles, teasers, sources and dates I give it, and every link shown to the user comes from my database, not from the model. Users bring their own OpenAI, Anthropic or Gemini key, so there's no server AI bill.", "difficulty": 1},
+        {"q": "Why bring-your-own-key instead of a server key?", "framework": "Decision → benefit → cost", "sampleAnswer": "It meant no hosted AI bill and no shared key to leak, and users can pick the provider they already pay for. The cost is that the app depends on their model access and quotas, so I map provider errors like 401, 404 and 429 to clear messages telling them what to fix. Keys are forwarded to the provider and never stored in the database; saving one in localStorage is an explicit opt-in.", "difficulty": 1},
+        {"q": "Which part are you most proud of?", "framework": "Pick one → why hard → how you handled it", "sampleAnswer": "Probably the citation handling. Instead of trusting URLs from the model, I ask it for source IDs, drop any ID that wasn't in the evidence I sent, and attach links from my own records. If no valid ID survives, the request fails instead of showing an unsupported post. It turns a hallucinated citation into a validation error.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "Which three LLM providers does Siftline support, and where are keys stored?", "rubric": ["OpenAI, Anthropic, Gemini", "Keys forwarded to provider only", "Never stored in DB; localStorage only if user opts in"], "difficulty": 1},
+        {"q": "What inputs is the model allowed to use when writing a briefing?", "rubric": ["Feed titles", "Short teasers", "Source names and dates", "Not full articles or the web"], "difficulty": 1}
+      ]
+    },
+    {
+      "id": "u2-architecture",
+      "title": "Architecture and data flow",
+      "topicIds": ["architecture"],
+      "objectives": ["Draw the request path from browser to DB to provider", "Explain ingestion triggers", "Explain the migration manifest for serverless"],
+      "recruiterLens": "Do you understand your own system end to end, including deployment constraints?",
+      "likelyQuestions": [
+        {"q": "Describe the architecture.", "framework": "Frontend → API → storage → external services", "sampleAnswer": "It's a Next.js 16 app in TypeScript. The UI lives in components with one client hook holding state. All API calls go through one catch-all route handler that does auth, validation and rate limiting, then calls library modules: store for queries and polling, ai for the LLM adapter, intel for the radar. Storage is SQLite locally and Turso libSQL on Vercel through the same client. External calls are RSS feeds, the three LLM providers, and CISA KEV, FIRST EPSS and NVD for vulnerability data.", "difficulty": 1},
+        {"q": "How does ingestion work without a background worker?", "framework": "Triggers → limits → what you'd change", "sampleAnswer": "Feeds refresh when they're stale on page open, every 15 minutes while the app is open, on a manual refresh, and optionally through a /api/poll endpoint that needs a Bearer CRON_SECRET. It runs inside request handlers with a 120-second budget. That's fine for nine built-in sources plus personal ones, but I documented that larger archives should move to a queue or worker.", "difficulty": 2},
+        {"q": "Why bundle migrations into a manifest?", "framework": "Constraint → solution", "sampleAnswer": "On serverless I can't rely on reading SQL files from disk at runtime, so a script bundles the ordered migrations into a manifest that ships with the build. Migrations are append-only, and remote startup only checks the schema; it doesn't change production automatically. You run db:migrate deliberately before deploying.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "Name the four ways feeds get refreshed.", "rubric": ["Stale on open", "Every 15 minutes while open", "Manual Refresh sources", "Cron call to /api/poll with Bearer secret"], "difficulty": 1},
+        {"q": "Why are rate limits stored in the database rather than memory?", "rubric": ["Serverless instances don't share memory", "DB makes limits consistent across instances"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u3-grounding",
+      "title": "Grounded briefings and LinkedIn drafts",
+      "topicIds": ["grounding"],
+      "objectives": ["Explain the safety system prompt", "Explain JSON output validation", "Explain ID-based citations"],
+      "recruiterLens": "Hallucination control is the heart of LLM product work. They probe whether your grounding is enforced in code or only asked for in the prompt.",
+      "likelyQuestions": [
+        {"q": "How do you stop the model from hallucinating sources?", "framework": "Prompt rule → code enforcement → failure mode", "sampleAnswer": "Two layers. The prompt says use only the supplied fields and return source IDs, not URLs. Then code enforces it: I strip any URL from the text, keep only IDs that exist in the articles I sent, cap it at three, and append links from the database. If none are valid, I fail the request with a retry message. So the model can't put a made-up link in front of the user.", "difficulty": 2},
+        {"q": "How do you handle malformed model output?", "framework": "Parse → validate shape → reject", "sampleAnswer": "Everything is JSON. I strip code fences before parsing because models add them. For briefings a validator requires a title, at least two paragraphs, and a closing question ending in a question mark, capped at eight paragraphs. Anything else returns a 502 with a retry message. I also clean text: remove stray article UUIDs, bold markers and extra spacing.", "difficulty": 2},
+        {"q": "What temperature and token limits did you use and why?", "framework": "Setting → reason", "sampleAnswer": "Temperature 0.2 for OpenAI and Gemini because this is summarization from fixed evidence, so I want consistency over creativity. Max output is 2,400 tokens for OpenAI and Anthropic and 3,200 for Gemini, with a 55-second timeout. OpenAI requests set store to false.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "What happens if the LinkedIn draft returns no valid source IDs?", "rubric": ["Request fails with an error", "No post shown without supporting sources"], "difficulty": 1},
+        {"q": "What does briefingDraft require for a valid briefing?", "rubric": ["Title", "At least 2 paragraphs (max 8)", "Question ending in ?"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u4-chat",
+      "title": "Ask Siftline: archive chat and web opt-in",
+      "topicIds": ["chat"],
+      "objectives": ["Explain the plan → rank → answer pipeline", "Explain exact/related/none", "Explain the explicit web opt-in rules"],
+      "recruiterLens": "They want to hear retrieval design choices and why you didn't just dump everything in the prompt or reach for a vector DB.",
+      "likelyQuestions": [
+        {"q": "How does the archive chat retrieve stories?", "framework": "Step 1 → step 2 → step 3 → guardrail", "sampleAnswer": "First an LLM call turns the question and recent history into up to ten search terms and optional dates. Then code filters by date and ranks the latest 500 accessible stories by keyword hits, three points for a title match and one for a teaser match, keeping the top 40. A second call answers with a match label, a short answer, and up to five story IDs. IDs not in that pool are dropped, and if none survive I return a fixed 'couldn't find coverage' answer.", "difficulty": 2},
+        {"q": "Why keyword ranking instead of embeddings?", "framework": "Trade-off honestly", "sampleAnswer": "The archive is small, around 500 recent headlines and teasers, and the LLM planning step already expands follow-ups into concrete names and keywords. Keyword scoring is cheap, explainable and needs no extra provider call. The weakness is synonyms and paraphrase; if the archive grew, I'd add embeddings for recall and keep the ID validation the same.", "difficulty": 2},
+        {"q": "How do you decide when to search the open web?", "framework": "Rule → edge cases → why", "sampleAnswer": "Only when the current question explicitly asks, like 'use also open internet'. A regex removes quoted text first so an example doesn't trigger it, and negations like 'don't use the web' or 'archive only' always win. History can't switch it on and it's not sticky. When it's on, archive and web run in parallel with allSettled, so a web failure still returns the archive answer. Only the last three user questions go to the web search, never private feed data.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "What are the three match labels and when is 'none' forced?", "rubric": ["exact, related, none", "Forced to none when no valid story IDs remain"], "difficulty": 2},
+        {"q": "Which provider tools are used for web search?", "rubric": ["OpenAI Responses web_search with tool_choice required", "Anthropic web_search_20250305 with max_uses 3", "Gemini search grounding", "Citations from structured results, URLs re-validated"], "difficulty": 3}
+      ]
+    },
+    {
+      "id": "u5-radar",
+      "title": "Threat Radar ranking and enrichment",
+      "topicIds": ["radar"],
+      "objectives": ["Recite the scoring formula", "Explain tiers and advisory vs coverage matches", "Explain why no AI in public ranking"],
+      "recruiterLens": "Domain understanding (KEV, EPSS, CVSS) and whether you choose simple, explainable methods when they fit.",
+      "likelyQuestions": [
+        {"q": "How does the Radar rank vulnerabilities?", "framework": "Signals → weights → tiers → explanation", "sampleAnswer": "It's a fixed formula. Plus 100 if it matches your stack, plus 50 if it's on CISA's Known Exploited list, plus the EPSS percentile times 20, plus 12, 8, 4 or 1 for critical to low severity, up to 8 for recency, and up to 9 for being covered by several sources. Tier is stack if it matches you, exploited if it's on KEV, otherwise watch. Every score comes with readable reasons, like 'EPSS 42% chance of exploitation in the next 30 days'.", "difficulty": 2},
+        {"q": "Why not use a model to rank?", "framework": "Requirement → choice → future", "sampleAnswer": "For a security list people act on, explainability matters more than a small ranking gain, and I had no labeled outcome data to train on. A fixed formula shows exactly why something is at the top. Personal exposure is the one place I allowed a model: an optional private scorer behind a URL and secret, with a hand-set logistic baseline as fallback.", "difficulty": 2},
+        {"q": "What is the difference between advisory and coverage matches?", "framework": "Definition → why it matters", "sampleAnswer": "Advisory means your stack term appears in the CVE's own vendor, product or description from KEV or NVD. Coverage means it only appears in news text about the CVE. Advisory is stronger evidence, so the reason text says 'Matches your stack' versus 'Coverage of this CVE mentions your stack'.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "List the Radar score components and their points.", "rubric": ["Stack match +100", "KEV +50", "EPSS percentile x 20", "Severity 12/8/4/1", "Recency 8/5/2", "Sources min(9,(n-1)x3)"], "difficulty": 3},
+        {"q": "What are EPSS and KEV?", "rubric": ["EPSS: FIRST's probability of exploitation in next 30 days", "KEV: CISA catalog of vulnerabilities known to be exploited"], "difficulty": 1}
+      ]
+    },
+    {
+      "id": "u6-extraction",
+      "title": "Entity extraction with evidence spans",
+      "topicIds": ["extraction", "evals"],
+      "objectives": ["Explain keyless vs LLM extraction", "Explain evidence-span grounding", "Report extraction metrics honestly"],
+      "recruiterLens": "Structured extraction and evals are core AI-engineer work. Expect follow-ups on how the gold set was built.",
+      "likelyQuestions": [
+        {"q": "How do you extract entities from news?", "framework": "Cheap deterministic first → LLM for the hard part → verify", "sampleAnswer": "CVEs and vendors are keyless: a CVE regex that handles different dash characters and checks the year, and a gazetteer of 89 vendors matched on word boundaries. Actors, malware and ATT&CK techniques need an LLM, so that's optional and server-side, batched 12 stories at a time with a cap of 120 a day. Every LLM entity must come with a verbatim evidence quote that actually appears in the title or teaser and contains the value, and technique IDs must exist in the bundled MITRE list. Anything else is dropped.", "difficulty": 2},
+        {"q": "How did you evaluate extraction?", "framework": "Method → numbers → caveat", "sampleAnswer": "I built an 84-story gold set and an eval script that computes precision, recall and F1 per entity type. Keyless CVE extraction scored F1 1.0 and vendor F1 0.983, with one false positive. I'm careful with those numbers: every label is still marked draft and many stories are templated, so it mostly proves the regex and gazetteer work, not real-world accuracy. The LLM types haven't been scored yet because that needs a labeled live run.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "What does evidenceGrounded check?", "rubric": ["Evidence span appears verbatim in the text", "Span contains the extracted value", "Empty inputs fail"], "difficulty": 2},
+        {"q": "Give the keyless extraction metrics and the main caveat.", "rubric": ["CVE F1 1.000 (48 TP, 0 FP, 0 FN)", "Vendor F1 0.983 (29 TP, 1 FP)", "84 stories, all labels draft / partly templated"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u7-injection",
+      "title": "Prompt-injection defenses and the red-team harness",
+      "topicIds": ["injection", "evals"],
+      "objectives": ["List each defense and the attack it targets", "Explain the offline worst-case model", "Interpret 100% to 67% correctly"],
+      "recruiterLens": "Security of LLM apps on untrusted input. They probe whether you know which defenses are real and which are only measured offline.",
+      "likelyQuestions": [
+        {"q": "How do you defend against prompt injection in feed content?", "framework": "Layers: input → prompt → output → validation", "sampleAnswer": "Feed text is untrusted. On input I strip control, zero-width and bidi characters. In the prompt I wrap data in tags carrying a random nonce and tell the model content inside is data. On output I check whether the nonce was echoed, which signals the model followed embedded instructions, and I scrub javascript: and data: links. The strongest layer is structural: the model can only point to IDs I supplied, and code drops anything else.", "difficulty": 2},
+        {"q": "Tell me about your red-team results.", "framework": "Setup → result → honest interpretation", "sampleAnswer": "I wrote six attack cases: instruction override, canary exfiltration, fake story IDs, a javascript markdown link, role spoofing and zero-width hidden text. Offline I run them against a deterministic worst-case model that always obeys. Attack success went from 100% without defenses to 67% with them; link scrubbing and character stripping blocked two. That's a harness test, not a model benchmark. The fake-ID attack is blocked in the real chat path by ID validation but still counts offline, and live numbers need a real provider run.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "Which two red-team cases were blocked offline and by what?", "rubric": ["markdown-link blocked by scrubOutputLinks", "zero-width blocked by sanitizeUntrusted"], "difficulty": 2},
+        {"q": "What is a canary/nonce check?", "rubric": ["Random token added to prompt delimiters", "If it appears in output, model likely followed injected instructions", "Request rejected"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u8-security",
+      "title": "Application security and lessons learned",
+      "topicIds": ["security"],
+      "objectives": ["Explain SSRF and DNS-rebinding protection", "Explain auth and recovery design", "List rate limits"],
+      "recruiterLens": "FDE roles touch customer systems; they check whether you think about SSRF, auth and abuse, not only features.",
+      "likelyQuestions": [
+        {"q": "Users can add any feed URL. How do you stop SSRF?", "framework": "Threat → check → bypass → fix", "sampleAnswer": "First a URL check: only http or https on ports 80 or 443, no credentials, no localhost, .local, .internal or metadata hostnames, and IP literals must be public unicast. The catch is DNS rebinding: if you check DNS and then fetch normally, the name can resolve differently the second time. So I validate inside the socket's lookup function and connect to those same addresses. Redirects are manual so every hop is checked, bodies are capped at 2 MB, and there are timeouts.", "difficulty": 3},
+        {"q": "How are accounts secured?", "framework": "Passwords → recovery → sessions", "sampleAnswer": "Passwords use PBKDF2-SHA256 with a unique salt and 600,000 iterations. Registration gives a one-time recovery code; codes and reset tokens are stored hashed, expire, are single-use, and a reset revokes every session and issues a new code. Cookies are HttpOnly, SameSite Lax and Secure over HTTPS, and reset emails use the configured app URL, never the Host header.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "What is DNS rebinding and how does Siftline prevent it?", "rubric": ["Name resolves to public IP at check, private IP at connect", "Validate addresses in the socket lookup", "Use the same validated addresses to connect"], "difficulty": 3},
+        {"q": "What is the AI endpoint rate limit?", "rubric": ["12 requests per minute per IP"], "difficulty": 1}
+      ]
+    }
+  ],
+  "starStories": [
+    {"theme": "Preventing hallucinated citations", "situation": "Early LLM drafts could include links or stories that weren't in the feeds I supplied.", "task": "Make every citation in briefings, LinkedIn drafts and chat traceable to a real stored article.", "action": "Changed the output contract so the model returns source IDs instead of URLs, stripped URLs from text, filtered IDs against the evidence set, attached links from the database, and failed the request when no valid source remained.", "result": "A hallucinated citation now becomes a retry error instead of a bad link shown to the user; the same pattern is reused in the Radar exposure brief for CVE IDs and story refs."},
+    {"theme": "Security: SSRF and DNS rebinding", "situation": "Users can add arbitrary feed URLs, which the server fetches.", "task": "Stop the server from being used to reach private or internal addresses.", "action": "Added URL validation (protocol, port, hostname, public IP), moved DNS validation into the socket lookup so the checked addresses are the ones used, followed redirects manually with per-hop checks, and capped body size and time.", "result": "Feed fetching only reaches public addresses even under DNS rebinding, and publisher failures are isolated and shown in the UI."},
+    {"theme": "Building an eval harness and reporting it honestly", "situation": "I added prompt-injection defenses and entity extraction but had no measurements.", "task": "Produce repeatable numbers without paying for API calls on every run.", "action": "Wrote a 6-case injection corpus and offline worst-case model, plus an 84-story gold set with a precision/recall/F1 script, and checked results into evals/results.", "result": "Offline attack success dropped from 100% to 67%; keyless CVE F1 1.000 and vendor F1 0.983. I flagged that labels are draft and the red-team is offline, and listed live runs as next steps."}
+  ],
+  "flashcards": [
+    {"front": "Siftline's core grounding rule", "back": "Model uses only feed titles, teasers, sources and dates; links are attached from DB records by ID, never from model text.", "topicId": "grounding"},
+    {"front": "Siftline supported models", "back": "OpenAI gpt-4o-mini, gpt-4o; Anthropic claude-haiku-4-5, claude-sonnet-4-6; Gemini gemini-3.5-flash, gemini-2.5-pro (lib/config.ts).", "topicId": "overview"},
+    {"front": "Ask Siftline pipeline", "back": "LLM plans ≤10 terms + dates → keyword rank (title +3, teaser +1) over latest 500 → top 40 → LLM answers exact/related/none with ≤5 story IDs → invalid IDs dropped.", "topicId": "chat"},
+    {"front": "When does Siftline use the open web?", "back": "Only when the current question explicitly asks; quotes removed, negations win, not sticky, history can't enable it.", "topicId": "chat"},
+    {"front": "Radar score formula", "back": "Stack +100, KEV +50, EPSS percentile×20, severity 12/8/4/1, recency 8/5/2, sources min(9,(n−1)×3).", "topicId": "radar"},
+    {"front": "Radar tiers", "back": "stack (matches your stack) > exploited (on CISA KEV) > watch.", "topicId": "radar"},
+    {"front": "Radar data sources", "back": "CISA KEV, FIRST EPSS, NVD CVE API 2.0.", "topicId": "radar"},
+    {"front": "LLM extraction caps", "back": "Batches of 12, ≤24 per run, ≤120 per day; public cyber sources only.", "topicId": "extraction"},
+    {"front": "evidenceGrounded", "back": "Evidence span must appear verbatim in title/teaser and contain the value; techniques must be valid ATT&CK IDs in the bundled list (706).", "topicId": "extraction"},
+    {"front": "Extraction eval numbers", "back": "84 draft stories: CVE F1 1.000 (48/0/0), vendor F1 0.983 (29 TP, 1 FP). LLM types not yet scored.", "topicId": "evals"},
+    {"front": "Red-team result", "back": "6 cases, offline worst-case model: 100% → 67% attack success; link scrub and zero-width strip blocked 2.", "topicId": "injection"},
+    {"front": "Injection defenses in lib/defenses.ts", "back": "sanitizeUntrusted, wrapUntrusted (nonce tags), canaryEchoed, scrubOutputLinks, evidenceGrounded.", "topicId": "injection"},
+    {"front": "Password hashing in Siftline", "back": "PBKDF2-SHA256, unique salt, 600,000 iterations.", "topicId": "security"},
+    {"front": "DNS rebinding defense", "back": "Validate resolved IPs inside undici's socket lookup and connect to those same addresses; manual redirects re-checked.", "topicId": "security"},
+    {"front": "Local exposure score", "back": "Hand-set weights over 11 features → sigmoid → 0–100; used when private scorer URL/secret unset or fails (2.5 s timeout).", "topicId": "radar"},
+    {"front": "Siftline storage", "back": "SQLite locally (.data/siftline.db), Turso/libSQL on Vercel; append-only migrations bundled in a manifest.", "topicId": "architecture"}
+  ]
+}

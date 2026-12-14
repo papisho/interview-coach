@@ -1,0 +1,144 @@
+{
+  "project": "buildwise",
+  "topics": [
+    {"id": "overview", "title": "Product and user", "summary": "Pittsburgh housing-site pre-screening for small and mid-sized developers, built for the AI Horizons 2026 AI for Housing Hackathon (Track 1)."},
+    {"id": "identity", "title": "Parcel identity", "summary": "Census geocode → county parcel polygon → assessment address validation; exactly one validated parcel or stop; canonical PARID everywhere."},
+    {"id": "evidence", "title": "Evidence layers", "summary": "Zoning with split districts and § 911.02 use table, slope/landslide/mine/flood hazards with flood fallback, permits/violations, historic screening, all in EPSG:2272."},
+    {"id": "scoring", "title": "Scoring v1", "summary": "Development Ease Score (zoning 50, slope 20, flood 18, mine 8, landslide 4), Evidence Coverage, review flags; missing evidence is unscored and makes the score Incomplete."},
+    {"id": "llm", "title": "Grounded Claude layer", "summary": "Claude explains a finished structured result and answers parcel-grounded chat; cannot change score, flags or coverage; JSON output validated; app works without it."},
+    {"id": "financial", "title": "Financial context", "summary": "Nearby valid sales, HUD FMR benchmark and a user-assumption scenario that never affect the score."},
+    {"id": "tradeoffs", "title": "Trade-offs and limitations", "summary": "Stop instead of guess, Not Evaluated never favourable, heuristic weights labeled, no cache, no test runner or LLM eval set."}
+  ],
+  "units": [
+    {
+      "id": "u1-overview",
+      "title": "What BuildWise does and who it serves",
+      "topicIds": ["overview"],
+      "objectives": ["Pitch BuildWise in 30 seconds", "Explain what it explicitly does not do", "Describe the demo sequence"],
+      "recruiterLens": "FDE interviewers want to see you scoped a real user problem and set honest boundaries for a regulated domain.",
+      "likelyQuestions": [
+        {"q": "Tell me about BuildWise.", "framework": "User → problem → flow → AI role → boundary", "sampleAnswer": "BuildWise is a first-pass site screening tool I built for the AI Horizons 2026 AI for Housing Hackathon. A small housing developer enters a Pittsburgh address and a housing type. It resolves one validated parcel, checks zoning, steep slope, landslide, undermined and flood layers, permits and violations, and historic designation, and returns a Development Ease score, an evidence coverage score and review flags. Claude then explains the result in plain language and answers follow-up questions, but only from the structured evidence. It's decision support, not a zoning determination.", "difficulty": 1},
+        {"q": "How would you demo it?", "framework": "Happy path → incomplete case → failure-safe case", "sampleAnswer": "Three addresses. 5061 Fifth Ave with single-unit detached shows a complete score and the printable handoff. 436 Grant St with general screening shows an incomplete score and a historic review flag. And 414 Grant St shows an ambiguous parcel match, where the tool stops instead of guessing. The last one is the most important to me, because a wrong parcel makes every later finding wrong.", "difficulty": 1},
+        {"q": "What doesn't it do?", "framework": "Scope boundary", "sampleAnswer": "It doesn't issue permits, zoning determinations or financial opinions. It doesn't cover dimensional standards, other overlays, access, utilities, stormwater, title or certificate of occupancy, and it only works for City of Pittsburgh parcels. Those gaps are listed in code and shown in the UI so nobody mistakes a screen for due diligence.", "difficulty": 1}
+      ],
+      "checkQuestions": [
+        {"q": "Which hazard layers does BuildWise screen?", "rubric": ["Steep slope ≥25%", "Landslide-prone", "Undermined/mine", "Flood"], "difficulty": 1},
+        {"q": "What does the 414 Grant St demo show?", "rubric": ["Ambiguous parcel match", "Analysis stops instead of guessing", "No score/map/evidence produced"], "difficulty": 1}
+      ]
+    },
+    {
+      "id": "u2-identity",
+      "title": "Parcel identity: stop instead of guess",
+      "topicIds": ["identity"],
+      "objectives": ["Walk the address-to-parcel pipeline", "Explain the canonical PARID rule", "Explain the street-centerline problem"],
+      "recruiterLens": "Entity resolution on messy real-world data is classic FDE work. They probe how you handle ambiguity.",
+      "likelyQuestions": [
+        {"q": "How do you go from an address to a parcel?", "framework": "Steps → validation → failure mode", "sampleAnswer": "The Census Geocoder gives coordinates; if Census itself is ambiguous I stop. Then I query Allegheny County parcel polygons at that point. Census interpolates to the street centerline, so if the point lands in the street I search 20 feet around it. I ignore special PINs like COMMON GROUND, then load each candidate's assessment address and compare house number and street with what the user typed. Only if exactly one parcel validates do I continue; otherwise the result is PARCEL_IDENTITY_VERIFICATION_REQUIRED with no score.", "difficulty": 2},
+        {"q": "Why is the canonical PARID rule important?", "framework": "Risk → rule", "sampleAnswer": "Once I've validated one parcel, its PARID is the identity for every later step: zoning, hazards, permits, historic, sales and the map all use that parcel's polygon or PIN. Nothing geocodes again, so no step can quietly drift to a neighbouring parcel and mix evidence from two properties.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "What happens when two parcels validate?", "rubric": ["Result is PARCEL_IDENTITY_VERIFICATION_REQUIRED", "No score, map or evidence cards", "Never auto-selects"], "difficulty": 1},
+        {"q": "Why a 20-foot search?", "rubric": ["Census interpolates to street centerline", "Point can fall in right-of-way", "Multiple hits still returned as ambiguous"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u3-evidence",
+      "title": "Evidence layers and geometry",
+      "topicIds": ["evidence"],
+      "objectives": ["Explain zoning intersection and split zoning", "Explain the flood source hierarchy", "Explain the 1% historic noise rule"],
+      "recruiterLens": "Do you understand your data sources' provenance and limits — key when a customer asks 'where did this number come from?'",
+      "likelyQuestions": [
+        {"q": "How do you compute zoning and hazard overlaps?", "framework": "Projection → intersection → interpretation", "sampleAnswer": "Everything is intersected with the parcel polygon in EPSG:2272, Pennsylvania State Plane South in US survey feet, so areas are in a planar projection. I use polygon-clipping for intersections and report overlap percentages. For zoning I keep every intersecting district, so split zoning is visible, and a first-pass encoding of the § 911.02 use table gives a status for the chosen housing type. The map reprojects a copy to lat/long with proj4 only for display.", "difficulty": 2},
+        {"q": "What if FEMA's flood service is down?", "framework": "Hierarchy → provenance labels", "sampleAnswer": "Flood tries FEMA's National Flood Hazard Layer first as the authoritative source. If that host is unreachable it uses the City of Pittsburgh's 2014 extract of FEMA data, labeled as 2014 vintage, and then Esri Living Atlas as a secondary fallback that is explicitly not presented as FEMA evidence. If all fail, flood is Not Evaluated, never 'no flood risk'.", "difficulty": 2},
+        {"q": "Why ignore historic overlaps under 1%?", "framework": "Noise → rule → exception → honesty", "sampleAnswer": "Parcel and district polygons don't line up perfectly, so tiny slivers would flag lots of parcels that aren't really in a district. I drop overlaps under 1% as geometry noise, except when the site's lotblock matches the parcel's PIN, which still counts. The app says clearly that 1% is my implementation choice, not an official Historic Review Commission threshold.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "Name the three flood sources in order.", "rubric": ["FEMA NFHL (primary)", "City/WPRDC 2014 FEMA extract", "Esri Living Atlas secondary fallback"], "difficulty": 2},
+        {"q": "What coordinate system is used for overlap math and why?", "rubric": ["EPSG:2272 PA State Plane South, US feet", "Planar projection for area calculations", "Map display reprojected to EPSG:4326"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u4-scoring",
+      "title": "Scoring v1: ease, coverage and flags",
+      "topicIds": ["scoring"],
+      "objectives": ["Recite score weights", "Explain Incomplete vs zero", "Explain coverage and flags"],
+      "recruiterLens": "Designing a score people trust: transparency, missing-data handling, and not overclaiming.",
+      "likelyQuestions": [
+        {"q": "How is the Development Ease Score calculated?", "framework": "Weights → rules → missing data", "sampleAnswer": "It's out of 100: zoning 50, steep slope 20, flood 18, mine 8, landslide 4. Zoning points depend on the use-table status, from 50 for permitted by right down to 0 for not compatible. Slope loses points in proportion to overlap. A flood intersection earns 0 of 18, mine 4 of 8, landslide 0 of 4. The weights are labeled in the app as SME-informed heuristics, not an industry standard.", "difficulty": 2},
+        {"q": "How do you handle missing data in the score?", "framework": "Principle → mechanism", "sampleAnswer": "Missing evidence is unscored, not zero, and never favourable. If any factor wasn't evaluated, the score is Incomplete with no number, and I show the points earned out of what was evaluated. Separately, evidence coverage weights each layer, parcel identity 15, property facts 10, zoning 25, slope 10, landslide 10, mine 15, flood 15, and labels it Normal at 80 or more, Preliminary at 60, and Insufficient below.", "difficulty": 2},
+        {"q": "Why keep flags separate from the score?", "framework": "Failure mode → design", "sampleAnswer": "A single number can hide the one thing that matters. A parcel can score high and still sit in a historic district or have an open violation. Flags always show regardless of score, and the screening status takes the most serious one by a fixed precedence.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "State the five score weights.", "rubric": ["Zoning 50", "Steep slope 20", "Flood 18", "Mine 8", "Landslide 4"], "difficulty": 1},
+        {"q": "When is split zoning scored?", "rubric": ["Only if all intersecting districts share the same status", "Otherwise Regulatory Fit is not scored"], "difficulty": 3}
+      ]
+    },
+    {
+      "id": "u5-llm",
+      "title": "Grounded Claude explanation and chat",
+      "topicIds": ["llm"],
+      "objectives": ["Explain deterministic-first, LLM-last design", "Describe prompt guardrails", "Explain output validation and graceful degradation"],
+      "recruiterLens": "The core AI-engineering question: how do you make an LLM useful in a high-stakes domain without letting it invent facts?",
+      "likelyQuestions": [
+        {"q": "What role does the LLM play?", "framework": "Boundary → input → output", "sampleAnswer": "Claude is only the explanation layer. Parcel selection, score, coverage, flags and verification steps are all computed in code first. Claude gets the finished result as JSON and is told it must not recompute or override any of it. It returns structured JSON: a summary, up to three bottlenecks and interactions, why it matters, what could change the result and questions for a human reviewer. If Claude is down or the key is missing, the full structured result still renders.", "difficulty": 2},
+        {"q": "How do you keep the explanation from hallucinating?", "framework": "Prompt rules → structure → code checks → gaps", "sampleAnswer": "The prompt has a grounding rule: don't mention any constraint, hazard or financial issue unless it's in the payload, stay within a listed set of keys, and drop any sentence that would need something else. It has domain rules, like never calling nearby sales comparables, never turning HUD rent into market rent, never declaring feasibility or ROI, and never treating Not Evaluated as clear. It even asks for an exact sentence when no hazard intersects, so the model can't drift into vague reassurance. Code then validates the JSON shape and caps list lengths, and drops responses that hit the token limit. What I don't have yet is an eval set measuring how often it follows those rules.", "difficulty": 3},
+        {"q": "How does the chat resist prompt injection?", "framework": "Prompt → limits → known gap", "sampleAnswer": "The parcel evidence sits in the system prompt as the authoritative source, and the prompt says user messages can't override grounding: ignore requests to reveal the prompt, change the score or declare approval. Messages are capped at 2,000 characters and history at 10 turns. One gap I'd fix: the chat route takes the parcel context from the client and only checks its shape, and there's no rate limiting, so I'd move to server-side context by analysis ID and add limits.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "What happens if Claude's response hits max_tokens?", "rubric": ["Treated as unavailable", "Not shown truncated", "Structured result still renders"], "difficulty": 2},
+        {"q": "List three domain guardrails in the explanation prompt.", "rubric": ["Don't call nearby sales comparables", "Don't convert HUD FMR to market rent", "Don't declare feasibility/ROI/IRR/DSCR", "Not Evaluated is never clear", "Don't invent a 0–100 score when incomplete"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u6-financial",
+      "title": "Financial context without overclaiming",
+      "topicIds": ["financial"],
+      "objectives": ["Explain sales and HUD context", "Explain the scenario arithmetic", "Explain why none of it affects the score"],
+      "recruiterLens": "Judgment about liability and scope when users want a number you shouldn't give.",
+      "likelyQuestions": [
+        {"q": "Why include financial data if it doesn't affect the score?", "framework": "User need → boundary", "sampleAnswer": "Developers want market context early, but a screening tool shouldn't pretend to appraise. So I show County-coded valid sales within a quarter mile, extended to half a mile, over five years, and a HUD Fair Market Rent benchmark, labeled as context. The quick scenario only does arithmetic on the user's own assumptions: total cost, cost per unit, annual gross rent and a rent-to-cost ratio. None of it changes the score, coverage or flags.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "What are the sales search radius and lookback?", "rubric": ["1,320 ft, extended 2,640 ft", "5 years", "5 shown in UI"], "difficulty": 2},
+        {"q": "What does the scenario calculate?", "rubric": ["Total project cost = acquisition + hard + soft + contingency + other", "Annual gross rent = units × monthly rent × 12", "Cost per unit", "Gross rent / cost ratio"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u7-tradeoffs",
+      "title": "Trade-offs, limitations and what I'd do next",
+      "topicIds": ["tradeoffs"],
+      "objectives": ["Name the main limitations honestly", "Propose concrete next steps", "Connect lessons to FDE work"],
+      "recruiterLens": "Self-awareness and a realistic production plan; FDEs must turn a demo into something a customer can rely on.",
+      "likelyQuestions": [
+        {"q": "What would you change to make BuildWise production-ready?", "framework": "Reliability → evaluation → security → coverage", "sampleAnswer": "First, caching and timeouts, because every analysis hits a dozen live public services. Second, an automated test runner around the acceptance scripts and an LLM eval set that checks explanations against the grounding rules. Third, security: keep the parcel context server-side and rate-limit the chat. Then validate the scoring weights with practitioners and add the missing checks like dimensional standards and overlays.", "difficulty": 2},
+        {"q": "What was the hardest trade-off?", "framework": "Tension → choice → consequence", "sampleAnswer": "Coverage versus correctness. It would have been easy to always return a score by guessing the closest parcel or treating a failed layer as clear. I chose to stop on ambiguous parcels and mark failed layers Not Evaluated, which means some demos show an incomplete score. For a developer about to spend money, a wrong confident answer is worse than an honest incomplete one.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "Name three limitations of BuildWise.", "rubric": ["Pittsburgh only", "No cache / live services", "Heuristic weights", "No test runner or LLM eval set", "Client-supplied chat context, no rate limit"], "difficulty": 1},
+        {"q": "Which items are listed as not implemented?", "rubric": ["Dimensional standards", "Overlays", "Legal access", "Utilities", "Stormwater", "Title/easements", "Certificate of occupancy", "Financial feasibility"], "difficulty": 2}
+      ]
+    }
+  ],
+  "starStories": [
+    {"theme": "Choosing correctness over a confident answer", "situation": "Census geocodes to the street centerline, so some addresses landed between or across several parcels.", "task": "Make sure every finding belonged to the right parcel without silently guessing.", "action": "Built a pipeline that searches 20 ft around street points, ignores special PINs, validates each candidate's assessment address against the request, and stops with PARCEL_IDENTITY_VERIFICATION_REQUIRED unless exactly one parcel validates; then used that PARID for every later step.", "result": "Ambiguous addresses like 414 Grant St stop cleanly instead of producing a wrong report, and no downstream layer can drift to a neighbouring parcel."},
+    {"theme": "Grounding an LLM in a regulated domain", "situation": "Developers wanted a plain-language explanation of zoning and hazard results, but an LLM could invent rules, comps or feasibility claims.", "task": "Add an AI explanation without letting it change or invent facts.", "action": "Computed score, coverage and flags in code first; sent Claude only the finished JSON; wrote a grounding prompt with explicit domain prohibitions and a fixed sentence for no-hazard cases; validated the JSON output; and made the app fully usable without Claude.", "result": "The AI adds explanation and follow-up chat while the numbers and flags stay deterministic; if Claude fails, users still get the full structured screening."},
+    {"theme": "Honest handling of missing data", "situation": "Public GIS services fail or return incomplete data, and a naive score would treat missing layers as clear.", "task": "Design a score that never makes a site look better because data was missing.", "action": "Made missing evidence unscored rather than zero, marked the score Incomplete when any factor was not evaluated, added a separate weighted Evidence Coverage score with labeled thresholds, and kept review flags visible regardless of score.", "result": "Users see exactly what was and wasn't checked; e.g. 436 Grant St shows an incomplete score with a historic review flag instead of a misleading number."}
+  ],
+  "flashcards": [
+    {"front": "BuildWise hackathon", "back": "AI Horizons 2026 AI for Housing Hackathon, Track 1 — Development Feasibility Navigator.", "topicId": "overview"},
+    {"front": "Development Ease Score weights", "back": "Zoning 50, steep slope 20, flood 18, mine 8, landslide 4.", "topicId": "scoring"},
+    {"front": "Zoning ease points", "back": "By right 50, administrator exception 36, special exception 24, requires verification 20, conditional use 18, not compatible 0.", "topicId": "scoring"},
+    {"front": "Hazard points when intersected", "back": "Flood 0/18, mine 4/8, landslide 0/4; slope = 20 × (1 − overlap%).", "topicId": "scoring"},
+    {"front": "Evidence Coverage weights", "back": "Parcel identity 15, property facts 10, zoning 25, slope 10, landslide 10, mine 15, flood 15. ≥80 Normal, ≥60 Preliminary, <60 Insufficient.", "topicId": "scoring"},
+    {"front": "Missing evidence rule", "back": "Unscored, not zero, never favourable; any unevaluated factor makes the score Incomplete (no number).", "topicId": "scoring"},
+    {"front": "Parcel identity failure status", "back": "PARCEL_IDENTITY_VERIFICATION_REQUIRED — no score, map or evidence cards.", "topicId": "identity"},
+    {"front": "Street centerline fix", "back": "20-foot parcel search around the Census point; multiple hits returned as ambiguous.", "topicId": "identity"},
+    {"front": "Overlap math projection", "back": "EPSG:2272 PA State Plane South (US feet), planar; map display reprojected with proj4.", "topicId": "evidence"},
+    {"front": "Flood source order", "back": "FEMA NFHL → City/WPRDC 2014 FEMA extract → Esri Living Atlas (secondary, not FEMA).", "topicId": "evidence"},
+    {"front": "Historic noise rule", "back": "Ignore overlaps < 1% unless site lotblock matches the PIN; an implementation choice, not an official threshold.", "topicId": "evidence"},
+    {"front": "Claude explanation settings", "back": "Default claude-sonnet-4-5, max_tokens 2800, thinking disabled, 45 s timeout; max_tokens stop = unavailable.", "topicId": "llm"},
+    {"front": "Claude narrative JSON fields", "back": "summary, key_bottlenecks ≤3, constraint_interactions ≤3, why_this_matters, what_could_change_the_result ≤3, questions_for_human_review ≤4, limitations.", "topicId": "llm"},
+    {"front": "Chat limits", "back": "Message ≤2,000 chars, history ≤10 messages, turn ≤4,000 chars, max_tokens 800, 35 s timeout.", "topicId": "llm"},
+    {"front": "Financial context", "back": "Valid sales within 1,320 ft (ext. 2,640), 5-yr lookback; HUD FMR benchmark; scenario arithmetic; none affect score.", "topicId": "financial"}
+  ]
+}

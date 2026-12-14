@@ -16,7 +16,7 @@ export interface LLMProvider {
 }
 
 export class LLMUnavailableError extends Error {
-  constructor(message = "No AI provider configured. Add GEMINI_API_KEY to .env.local.") {
+  constructor(message = "AI isn't configured yet.") {
     super(message);
     this.name = "LLMUnavailableError";
   }

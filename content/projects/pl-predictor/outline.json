@@ -1,0 +1,165 @@
+{
+  "project": "pl-predictor",
+  "topics": [
+    {"id": "overview", "title": "Product and results", "summary": "End-to-end match forecaster publishing pre-kickoff predictions graded against bookmakers; ~0.001 RPS behind market over 2,790 held-out matches."},
+    {"id": "data", "title": "Data engineering", "summary": "Five sources with different team spellings into DuckDB; alias table; latin-1 CSVs; graceful degradation when sources go down."},
+    {"id": "features", "title": "Leak-free features", "summary": "In-house Elo, shifted rolling form, margin-free odds probabilities, and a 50% coverage gate for sparse columns."},
+    {"id": "models", "title": "Models", "summary": "Strongly regularised logistic regression, calibrated LightGBM, Dixon-Coles goals model, draw experiments."},
+    {"id": "ensemble", "title": "Ensemble and markets", "summary": "RPS-minimising simplex weights from earlier seasons only; one aligned scoreline grid drives every market."},
+    {"id": "evaluation", "title": "Evaluation", "summary": "Walk-forward backtest, RPS/log loss/Brier, tune on 2016-18 and report 2019+, bookmaker and closing-line benchmarks."},
+    {"id": "mlops", "title": "MLOps pipeline", "summary": "Daily GitHub Actions: grade, retrain only after the open gameweek is graded, promotion gate, private model store, frozen log."},
+    {"id": "lessons", "title": "Bugs and lessons", "summary": "xG sparsity bug made Tottenham favourites over Arsenal; simple beat complex; deferred injury feature to avoid leakage."}
+  ],
+  "units": [
+    {
+      "id": "u1-overview",
+      "title": "What the predictor does and how good it is",
+      "topicIds": ["overview"],
+      "objectives": ["Pitch the project in 30 seconds", "Quote headline results correctly", "Explain why the bookmaker is the benchmark"],
+      "recruiterLens": "Can you state results precisely and honestly, with the right benchmark and sample size?",
+      "likelyQuestions": [
+        {"q": "Tell me about your Premier League predictor.", "framework": "What → how → result → honest caveat", "sampleAnswer": "It forecasts every Premier League match: win, draw or loss probabilities plus correct score, over/under and both teams to score. A daily GitHub Actions pipeline ingests results, grades past predictions, retrains when a gameweek is done, and publishes every prediction before kickoff to a frozen public log. In a walk-forward backtest over 2,790 held-out matches, my ensemble scored 0.1997 RPS against 0.1985 for bookmaker consensus, so about 0.001 behind the market, and it beat the market in 2019-20 and 2023-24.", "difficulty": 1},
+        {"q": "Why compare against bookmakers?", "framework": "Strongest available baseline", "sampleAnswer": "Beating base rates is easy; my base-rate model is 0.234 RPS. The betting market aggregates a lot of information and money, so it's the toughest public benchmark. Being close to it tells you the model is actually informative, and it keeps me honest about how far I still am.", "difficulty": 1},
+        {"q": "How is it doing live?", "framework": "Number → sample size → interpretation", "sampleAnswer": "19 graded live predictions so far, all published before kickoff. Model RPS 0.2046 versus 0.2065 for bookmakers, and both got 36.8% of picks right. Nineteen matches is far too few to claim an edge, so I treat the backtest as the real evidence and the live log as a check that nothing broke in production.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "Give the ensemble and bookmaker backtest RPS and the number of matches.", "rubric": ["Ensemble 0.1997", "Bookmaker 0.1985", "2,790 held-out matches, 2019-20 onward"], "difficulty": 1},
+        {"q": "Which markets does the system predict?", "rubric": ["Win/draw/loss", "Correct score", "Double chance", "Over/under", "Both teams to score"], "difficulty": 1}
+      ]
+    },
+    {
+      "id": "u2-data-pipeline",
+      "title": "Data sources and the daily pipeline",
+      "topicIds": ["data", "mlops"],
+      "objectives": ["Name the data sources and their roles", "Walk through the daily pipeline order", "Explain how failures are handled"],
+      "recruiterLens": "Real-world data engineering: messy sources, joins, outages, scheduling on a zero budget.",
+      "likelyQuestions": [
+        {"q": "Where does the data come from and what was hard about it?", "framework": "Sources → problems → fixes", "sampleAnswer": "Main source is football-data.co.uk for results, stats and odds back to 2000-01. FPL's API gives fixtures and injuries, xGTables gives historical xG, football-data.org is a backup, and ClubElo is an optional cross-check. Hard parts were different team spellings, which I solved with one alias table mapping everything onto football-data's names so joins don't silently drop matches, old CSVs needing latin-1 decoding, and sources going down. Understat, ClubElo and FBref were all unreachable at some point, so I compute Elo myself and let optional sources degrade.", "difficulty": 2},
+        {"q": "Walk me through the daily pipeline.", "framework": "Trigger → steps in order → guard", "sampleAnswer": "GitHub Actions runs daily at 07:00 UTC, plus Sunday and Monday nights for late kickoffs, and a monthly full backtest. It runs the tests first, then fetches results, fixtures, odds and injuries, and grades predictions already in the log. Only if the open gameweek is fully finished and graded does it retrain and run the promotion gate. Then it predicts the remaining fixtures of the open gameweek and pushes the model to a private repo and predictions, reports and README tables to the public repo.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "Why retrain only after the open gameweek is fully graded?", "rubric": ["Predictions for that week stay comparable/frozen", "Retrain uses complete new results", "Avoids changing the model mid-week"], "difficulty": 2},
+        {"q": "How are team names reconciled across sources?", "rubric": ["football-data.co.uk names are canonical", "Alias table maps other sources", "Prevents joins silently dropping matches"], "difficulty": 1}
+      ]
+    },
+    {
+      "id": "u3-features",
+      "title": "Leak-free feature engineering",
+      "topicIds": ["features", "lessons"],
+      "objectives": ["Explain Elo parameters", "Explain how rolling features avoid leakage", "Explain the coverage gate and the xG bug"],
+      "recruiterLens": "Data leakage is the classic ML interview trap. They want to know how you prevented and tested it.",
+      "likelyQuestions": [
+        {"q": "How did you make sure features don't leak the future?", "framework": "Construction → test", "sampleAnswer": "Every feature uses only matches finished before kickoff. Elo is computed sequentially and stores each team's rating before the match. Rolling form is shifted by one game before the rolling mean. Closing odds are only used for benchmarking, never as an input for the same match. And I test it: change a result and assert that features for earlier matches don't change.", "difficulty": 2},
+        {"q": "Explain your Elo implementation.", "framework": "Parameters → special cases", "sampleAnswer": "K of 20, 60 points of home advantage, and a margin-of-victory multiplier in the FiveThirtyEight style that is damped when a favourite wins big. Between seasons ratings regress 20% toward the league mean, and promoted teams start at the average rating of the teams that went down, with 1400 as a fallback.", "difficulty": 2},
+        {"q": "Tell me about a bug you found in production.", "framework": "STAR", "sampleAnswer": "My first live predictions made Tottenham favourites against Arsenal, which looked wrong. The cause was xG: it only existed for the current season, so it was imputed for 98% of training rows, and the few real values looked like 10 to 24 sigma outliers after scaling. I added a rule that a feature needs at least 50% non-null coverage in training before a model can use it, plus a regression test.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "What does the feature coverage gate require?", "rubric": ["≥50% non-null in training rows", "xG also needs ≥2,000 non-null values"], "difficulty": 2},
+        {"q": "How are bookmaker odds turned into probabilities?", "rubric": ["Invert decimal odds", "Normalise so they sum to 1 (removes margin)", "Proportional normalisation"], "difficulty": 1}
+      ]
+    },
+    {
+      "id": "u4-models",
+      "title": "Models: logistic, LightGBM, Dixon-Coles",
+      "topicIds": ["models"],
+      "objectives": ["Explain each model and its key settings", "Explain why logistic beat LightGBM", "Explain Dixon-Coles at a high level"],
+      "recruiterLens": "Model choice reasoning: do you understand bias/variance on small noisy data and calibration?",
+      "likelyQuestions": [
+        {"q": "Why did logistic regression beat LightGBM?", "framework": "Data size and noise → regularisation → evidence", "sampleAnswer": "About 9,000 matches is small and football outcomes are very noisy, so a flexible model mostly finds noise. Logistic with strong L2, C of 0.01, on good features like Elo and odds was hard to beat. I did try hard with LightGBM: tuned on 2016-18, very shallow trees, heavy regularisation, early stopping and temperature calibration. It still scored 0.2012 versus 0.1998, and the ensemble gives it zero weight now.", "difficulty": 2},
+        {"q": "What is Dixon-Coles and why use it?", "framework": "Model → why → what it unlocks", "sampleAnswer": "It models each team's goals as Poisson, with attack and defence strengths and home advantage, plus a correction for low scores like 0-0 and 1-1 that plain Poisson gets wrong. I weight recent matches more with a decay of about a one-year half-life and fit it with an analytic gradient. On its own it's weaker at win/draw/loss, 0.2030 RPS, but it gives a full scoreline grid, which unlocks correct score, over/under and both teams to score.", "difficulty": 3},
+        {"q": "How did you calibrate LightGBM?", "framework": "Method → where fitted", "sampleAnswer": "Temperature scaling: divide the raw scores by one parameter T before softmax, with T fitted to minimise log loss on the last training season, bounded between 0.5 and 3. Then I refit on all data.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "Give the backtest RPS of logistic, LightGBM and Dixon-Coles.", "rubric": ["Logistic 0.1998", "LightGBM 0.2012", "Dixon-Coles 0.2030"], "difficulty": 2},
+        {"q": "What does the rho parameter in Dixon-Coles do?", "rubric": ["Corrects probabilities of low scores 0-0, 1-0, 0-1, 1-1", "Plain independent Poisson misestimates them"], "difficulty": 3}
+      ]
+    },
+    {
+      "id": "u5-evaluation",
+      "title": "Evaluation: walk-forward and proper scoring rules",
+      "topicIds": ["evaluation"],
+      "objectives": ["Explain walk-forward backtesting", "Explain RPS vs accuracy", "Explain tuning vs test split"],
+      "recruiterLens": "Evaluation design is the most transferable skill to LLM evals. They test whether you can defend your methodology.",
+      "likelyQuestions": [
+        {"q": "Why not a random train/test split?", "framework": "Time leakage → walk-forward", "sampleAnswer": "Matches are time-ordered, and a random split would let the model train on games after the ones it predicts. In walk-forward, each season is predicted by models trained only on earlier seasons, and Dixon-Coles is refit every week inside the test season. I tuned hyperparameters on 2016-18 and only report 2019 onward, so those seasons were never used for tuning.", "difficulty": 2},
+        {"q": "Why RPS instead of accuracy?", "framework": "What it measures → why it fits", "sampleAnswer": "I care about probabilities, not just picks. RPS is a proper scoring rule on cumulative probabilities, so it respects the order home, draw, away: calling a draw when the home team wins is penalised less than calling an away win. Accuracy throws away confidence and barely moves; most of my models sit between 52% and 54%. I also report log loss and Brier.", "difficulty": 2},
+        {"q": "What is the closing line benchmark?", "framework": "Definition → number", "sampleAnswer": "Closing odds are the last odds before kickoff and usually the sharpest. Over the same 2,790 matches, closing odds score 0.19718 RPS versus 0.19849 for the opening odds I compare against. I store closing odds for benchmarking only, since they aren't known when I predict mid-week.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "Which seasons were used for tuning and which for reporting?", "rubric": ["Tuning 2016-18", "Reporting 2019 onward"], "difficulty": 1},
+        {"q": "Define RPS in one sentence.", "rubric": ["Mean squared error between cumulative predicted and observed probabilities", "Ordered outcomes", "Lower is better"], "difficulty": 2}
+      ]
+    },
+    {
+      "id": "u6-ensemble-markets",
+      "title": "Ensemble weights and one grid for every market",
+      "topicIds": ["ensemble"],
+      "objectives": ["Explain how weights are fitted without leakage", "Quote production weights", "Explain grid alignment"],
+      "recruiterLens": "Ensembling done right, and keeping derived outputs consistent — a product-quality concern.",
+      "likelyQuestions": [
+        {"q": "How are ensemble weights chosen?", "framework": "Search → objective → leakage control", "sampleAnswer": "Grid search over the weight simplex in 0.05 steps, minimising RPS on out-of-sample backtest predictions. In the backtest, the weights for each test season come only from earlier seasons. Production weights are logistic 0.85, LightGBM 0 and Dixon-Coles 0.15.", "difficulty": 2},
+        {"q": "How do you keep correct score and over/under consistent with the win/draw/loss pick?", "framework": "Problem → alignment", "sampleAnswer": "Everything comes from one Dixon-Coles scoreline grid. I rescale the cells where the home side wins, the diagonal, and the cells where the away side wins so they sum to the ensemble's three probabilities, then renormalise. Every market is read from that aligned grid, so you never see an away-win pick with a home-win most likely score. There's a test for it.", "difficulty": 3}
+      ],
+      "checkQuestions": [
+        {"q": "What are the current production ensemble weights?", "rubric": ["Logistic 0.85", "LightGBM 0.0", "Dixon-Coles 0.15"], "difficulty": 1},
+        {"q": "How do the secondary markets compare with benchmarks?", "rubric": ["Over 2.5 Brier 0.2450 vs bookmaker 0.2411", "BTTS Brier 0.2485 vs 0.2491 historical", "Correct score 11.3% = always 1-1"], "difficulty": 3}
+      ]
+    },
+    {
+      "id": "u7-mlops",
+      "title": "Promotion gate, model registry and frozen log",
+      "topicIds": ["mlops"],
+      "objectives": ["Explain the promotion gate", "Explain the private model store", "Explain frozen predictions and grading"],
+      "recruiterLens": "Production ML maturity: safe deploys, rollback thinking, auditability.",
+      "likelyQuestions": [
+        {"q": "How do you stop a worse model from going live?", "framework": "Gate design → both sides out of sample → tolerance", "sampleAnswer": "Before promoting, I train a copy without the last 50 completed matches and score it on them. I compare that with the RPS the live model actually achieved on the same matches from the frozen log, so both numbers are out of sample. The candidate is promoted if it's no more than 0.005 worse. I need at least 10 overlapping logged predictions; every run, promoted or not, goes into a registry with the reason.", "difficulty": 2},
+        {"q": "Why is the model in a separate private repo?", "framework": "Reason → mechanism", "sampleAnswer": "The public repo shows code, reports and the prediction log so anyone can verify results, but the trained weights stay private. The workflow checks out the model repo with a write-enabled deploy key stored as a secret and fails fast if the key is missing.", "difficulty": 1},
+        {"q": "Why freeze predictions?", "framework": "Trust → mechanism", "sampleAnswer": "A track record only means something if you can't edit it after the fact. Once a match kicks off its prediction is frozen in the log and later only gets graded. Future gameweeks aren't predicted until the open week is graded. Both rules have tests.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "State the gate holdout size and tolerance.", "rubric": ["Last 50 completed matches", "Promote if candidate RPS ≤ live RPS + 0.005", "≥10 overlapping logged predictions required"], "difficulty": 2},
+        {"q": "What does the registry show so far?", "rubric": ["2 runs, both promoted", "Second: candidate 0.2197 vs live 0.2315 on 10 matches"], "difficulty": 3}
+      ]
+    },
+    {
+      "id": "u8-lessons",
+      "title": "What didn't work and what's next",
+      "topicIds": ["lessons", "features"],
+      "objectives": ["Describe failed experiments honestly", "Explain the deferred injury feature", "Name limitations"],
+      "recruiterLens": "Intellectual honesty and judgment about when not to ship a feature.",
+      "likelyQuestions": [
+        {"q": "What did you try that didn't work?", "framework": "Experiment → result → decision", "sampleAnswer": "LightGBM lost to logistic. Two draw-focused models, one predicting the draw first and one recalibrating draws, landed at 0.1999 and 0.1998, no better than logistic at 0.1998. Historical xG form and lagged odds movement also didn't improve walk-forward RPS. My rule was to keep an idea only if it improved the walk-forward score, so all of those are out of production but documented.", "difficulty": 2},
+        {"q": "Why haven't you added injuries?", "framework": "Leakage risk → plan", "sampleAnswer": "I save an FPL injury snapshot every run, but a single snapshot only describes the squad today. Training on it would put present information into past matches. I need four to eight weeks of snapshots so each match can use the availability known before its kickoff. Then it goes through the same coverage gate and backtest, and stays only if RPS improves.", "difficulty": 2}
+      ],
+      "checkQuestions": [
+        {"q": "Name three experiments left out of production.", "rubric": ["Draw models (hierarchical/recalibrated)", "Historical xG form", "Lagged odds movement", "(LightGBM weight 0)"], "difficulty": 2},
+        {"q": "What is the biggest single feature gain?", "rubric": ["Market odds", "Logistic without odds 0.2031 vs with 0.1998"], "difficulty": 2}
+      ]
+    }
+  ],
+  "starStories": [
+    {"theme": "Debugging a production model bug", "situation": "The first live predictions made Tottenham favourites against Arsenal, which contradicted every other signal.", "task": "Find out why the live model disagreed and stop it happening again.", "action": "Traced it to xG, which existed only for the current season and was imputed for 98% of training rows, so real values looked like 10–24 sigma outliers after scaling. Added a rule that features need at least 50% non-null training coverage (and xG at least 2,000 values) and a regression test.", "result": "Sparse features are excluded automatically; predictions returned to sensible values and the test guards against the same failure."},
+    {"theme": "Choosing the simpler model", "situation": "I expected gradient boosting to beat logistic regression on ~9,000 matches.", "task": "Pick the production model on evidence, not preference.", "action": "Tuned LightGBM on 2016–18 with shallow trees, heavy regularisation, early stopping and temperature calibration, then compared both in a walk-forward backtest and let an RPS-minimising ensemble pick weights from earlier seasons only.", "result": "Logistic scored 0.1998 vs LightGBM 0.2012; the ensemble (0.1997) gives LightGBM zero weight, and I documented the result instead of forcing the fancier model."},
+    {"theme": "Building a safe automated retraining loop", "situation": "The model needed to retrain on new results without a human and without risking a worse model going live.", "task": "Automate retraining with a safety check on a $0 budget.", "action": "Built a GitHub Actions pipeline that runs tests, grades frozen predictions, retrains only after the gameweek is graded, and applies a promotion gate comparing out-of-sample candidate RPS with the live model's logged RPS on the last 50 matches; models go to a private repo via deploy key with a registry of every run.", "result": "Two runs so far, both promoted with recorded reasons (e.g. candidate 0.2197 vs live 0.2315 on 10 matches); every prediction is published before kickoff and graded automatically."}
+  ],
+  "flashcards": [
+    {"front": "PL backtest headline", "back": "Ensemble 0.1997 RPS vs bookmaker 0.1985 over 2,790 held-out matches (2019-20 on); ~0.001 behind.", "topicId": "overview"},
+    {"front": "Seasons where ensemble beat the market", "back": "2019-20 (0.1972 vs 0.1987) and 2023-24 (0.1833 vs 0.1838); 2024-25 essentially tied.", "topicId": "evaluation"},
+    {"front": "Live track record", "back": "19 graded predictions: model RPS 0.2046 vs bookmaker 0.2065; both 36.8% accuracy. Too small to claim an edge.", "topicId": "overview"},
+    {"front": "Elo parameters", "back": "K=20, home advantage 60, 20% season regression to mean, base 1500, promoted = mean of relegated (fallback 1400), MOV multiplier.", "topicId": "features"},
+    {"front": "Coverage gate", "back": "Feature used only if ≥50% non-null in training; xG also needs ≥2,000 values.", "topicId": "features"},
+    {"front": "xG sparsity bug", "back": "xG imputed for 98% of rows → real values 10–24σ outliers → Tottenham favourites vs Arsenal. Fixed by coverage gate + test.", "topicId": "lessons"},
+    {"front": "Logistic settings", "back": "Median impute → StandardScaler → multinomial LogisticRegression, C=0.01 (strong L2).", "topicId": "models"},
+    {"front": "LightGBM calibration", "back": "Temperature scaling fitted on last training season (T in 0.5–3), early stopping 100 rounds.", "topicId": "models"},
+    {"front": "Dixon-Coles setup", "back": "Poisson goals with attack/defence/home, ρ low-score correction, decay ξ=0.0019/day (~1-yr half-life), 3-yr window, ridge 2.0, analytic gradient L-BFGS-B.", "topicId": "models"},
+    {"front": "Production ensemble weights", "back": "Logistic 0.85, LightGBM 0.0, Dixon-Coles 0.15.", "topicId": "ensemble"},
+    {"front": "Ensemble weight fitting", "back": "Simplex grid in 0.05 steps minimising RPS on out-of-sample backtest preds; per test season, only earlier seasons used.", "topicId": "ensemble"},
+    {"front": "align_grid", "back": "Rescale Dixon-Coles home-win/draw/away-win regions to ensemble probabilities so every market is consistent.", "topicId": "ensemble"},
+    {"front": "RPS", "back": "Mean squared error of cumulative probabilities over ordered outcomes H/D/A, divided by K−1. Lower is better.", "topicId": "evaluation"},
+    {"front": "Tuning vs reporting seasons", "back": "Tune on 2016–18; report 2019+; training from 2003 (2000–02 Elo burn-in).", "topicId": "evaluation"},
+    {"front": "Promotion gate", "back": "Probe trained without last 50 matches; promote if its RPS ≤ live logged RPS + 0.005; needs ≥10 overlapping logged preds.", "topicId": "mlops"},
+    {"front": "Pipeline schedule", "back": "Daily 07:00 UTC; Sun/Mon 23:00 UTC; monthly full backtest on the 1st; tests run first.", "topicId": "mlops"},
+    {"front": "Closing line benchmark", "back": "Closing odds RPS 0.19718 vs opening 0.19849 on 2,790 matches; closing used only for benchmarking.", "topicId": "evaluation"},
+    {"front": "Effect of odds features", "back": "Logistic without odds 0.2031 vs with odds 0.1998.", "topicId": "features"}
+  ]
+}

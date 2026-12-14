@@ -1,36 +1,61 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Interview Coach
 
-## Getting Started
+A private, adaptive practice site for AI engineering and AI forward-deployed engineer (FDE) internship interviews. It teaches three of my projects inside out (**Siftline**, **Premier League Predictor**, **BuildWise**), drills them with spaced repetition and adaptive quizzes, and runs voice mock interviews with an AI interviewer called **Marlowe**.
 
-First, run the development server:
+## What's inside
 
-```bash
+| Section | What it does |
+|---|---|
+| **Lessons** (per project) | Units with an AI-written technical deep-dive, the recruiter's view, likely questions with answer frameworks and strong sample answers, and graded check questions. The deep-dive adapts: remedial when you struggle, a short refresher once you've mastered it. Includes "Explain simpler / analogy / examples / go deeper" and STAR behavioral stories. |
+| **Mock Interview** | Marlowe asks questions out loud, you answer by voice (or typing), Marlowe digs deeper on vague answers (up to 2 follow-ups), gives spoken feedback, then moves on. Mini mocks follow every 2 units; the cumulative mock unlocks after all units; the **FDE customer scenario** is a client role-play. Ends with a scorecard. |
+| **Quizlet** | FSRS spaced-repetition flashcards (seeded with key facts; every weak answer anywhere becomes a card) plus an adaptive quiz on your weakest topics at ~70% target difficulty. |
+| **AI Engineering** | Four levels of common internship interview questions (Foundations → LLM fundamentals → Building LLM apps → Production & FDE). Practise and get graded; **Refresh** generates a new set for that level, de-duplicated against what you've seen. |
+| **Dashboard** | Mastery per topic, project and level, streak, due cards, interview trend, FDE skills, and a daily **Focus today** plan from the AI coach. |
+| **Target Role** | Paste a job description; questions, lessons, Marlowe and the coach tilt toward that role. |
+
+### How the adaptation works
+- Every graded answer updates a per-topic **mastery** score (difficulty-weighted moving average that fades without practice): `lib/adaptive.ts`.
+- Quizzes, mock-interview topics, AI Engineering refreshes and lesson depth all read mastery and recent misses.
+- Answers scoring under 65% become flashcards automatically: `lib/store.ts` → `recordAttempt`.
+- Project facts come only from verified knowledge bases in `content/projects/*/knowledge.md` (written from the repos with file references). The AI is told never to invent project facts.
+
+## Run locally
+
+Requires Node 22+.
+
+```powershell
+npm install
+Copy-Item .env.example .env.local   # then add GEMINI_API_KEY
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000. Without `APP_PASSWORD` the login is skipped locally. Progress is stored in `.data/coach.db`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+**Voice** uses the browser's speech recognition (Chrome or Edge) for your answers. For Marlowe's voice, set `GOOGLE_TTS_API_KEY` (Google Cloud Text-to-Speech, free up to 1M characters/month, capped at 900k by default); without it the browser's built-in voice is used.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Costs
 
-## Learn More
+| Service | Plan | Cost |
+|---|---|---|
+| Gemini API | Free tier (`gemini-flash-latest`, `gemini-flash-lite-latest`) | $0. Free-tier prompts may be used by Google to improve its models. |
+| Google Cloud TTS | Neural2 free tier, app caps usage below the limit | $0 |
+| Speech-to-text | Browser Web Speech API | $0 |
+| Turso + Vercel | Free tiers | $0 |
 
-To learn more about Next.js, take a look at the following resources:
+To move off the free tier or switch providers, change env vars only: `LLM_PROVIDER=groq` + `GROQ_API_KEY`, or a paid Gemini key.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Deploy (Vercel + Turso)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. Create a Turso database and token.
+2. Import this repo in Vercel and set `APP_PASSWORD`, `AUTH_SECRET`, `GEMINI_API_KEY`, `DATABASE_URL`, `DATABASE_AUTH_TOKEN` and optionally `GOOGLE_TTS_API_KEY`. Tables are created automatically on first request.
+3. On Vercel the site refuses all access until `APP_PASSWORD` is set.
 
-## Deploy on Vercel
+## Development
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```powershell
+npm run typecheck
+npm test        # unit tests + API integration tests with a fake AI provider and temp DB
+npm run build
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Project map: `app/` pages and API routes · `components/` UI (interview room, flashcards, voice hooks) · `lib/adaptive.ts` mastery logic · `lib/interviewer.ts` Marlowe's state machine · `lib/srs.ts` FSRS · `lib/llm/` provider switch · `lib/prompts.ts` grounding rules · `content/` verified knowledge bases, lesson outlines and the AI Engineering seed bank.

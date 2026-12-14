@@ -3,8 +3,11 @@ import { rankModels, type ModelInfo } from "./models";
 import { LLMQuotaError, type LLMProvider, type LLMRequest, type Tier } from "./types";
 
 const COOLDOWN_MS = 5 * 60 * 1000;
-// An overloaded model can take ~35s just to say it is busy; cap each attempt and try the next one.
-const ATTEMPT_TIMEOUT_MS = 45_000;
+// Overloaded models can hang for 45s+ without answering. If the current model
+// hasn't answered after HEDGE_MS, also ask the next one and take whichever wins.
+const HEDGE_MS = 12_000;
+const MAX_PARALLEL = 3;
+const ATTEMPT_TIMEOUT_MS = 120_000;
 // Interview answers need speed more than deep reasoning; keep thinking short.
 const THINKING: Record<Tier, ThinkingLevel> = { smart: ThinkingLevel.LOW, fast: ThinkingLevel.MINIMAL };
 
@@ -17,6 +20,7 @@ export function geminiProvider(apiKey: string): LLMProvider {
   };
   const busyUntil = new Map<string, number>(); // model -> time it may be retried
   const noThinkingConfig = new Set<string>(); // models that reject thinkingLevel
+  const lastGood: Partial<Record<Tier, string>> = {}; // model that answered most recently
   let discovered: Promise<Record<Tier, string[]>> | null = null;
 
   function discover(): Promise<Record<Tier, string[]>> {
@@ -38,26 +42,26 @@ export function geminiProvider(apiKey: string): LLMProvider {
     return discovered;
   }
 
-  async function call(model: string, req: LLMRequest, timeoutMs?: number): Promise<string> {
+  async function call(model: string, req: LLMRequest, signal: AbortSignal): Promise<string> {
     const useThinking = !noThinkingConfig.has(model);
     try {
-      return await send(model, req, timeoutMs, useThinking);
+      return await send(model, req, signal, useThinking);
     } catch (err) {
       // Older models don't accept thinkingLevel: remember that and retry without it.
       if (useThinking && /thinking/i.test(String((err as Error)?.message)) && (err as { status?: number }).status === 400) {
         noThinkingConfig.add(model);
-        return send(model, req, timeoutMs, false);
+        return send(model, req, signal, false);
       }
       throw err;
     }
   }
 
-  async function send(model: string, req: LLMRequest, timeoutMs: number | undefined, thinking: boolean) {
+  async function send(model: string, req: LLMRequest, signal: AbortSignal, thinking: boolean) {
     const res = await ai.models.generateContent({
       model,
       contents: req.prompt,
       config: {
-        ...(timeoutMs ? { abortSignal: AbortSignal.timeout(timeoutMs) } : {}),
+        abortSignal: signal,
         ...(thinking ? { thinkingConfig: { thinkingLevel: THINKING[req.tier] } } : {}),
         systemInstruction: req.system,
         temperature: req.temperature ?? 0.7,
@@ -72,34 +76,84 @@ export function geminiProvider(apiKey: string): LLMProvider {
     async generate(req: LLMRequest) {
       const ranked = await discover();
       const override = configured[req.tier];
-      const all = [...new Set([...(override ? [override] : []), ...ranked[req.tier]])];
+      const preferred = lastGood[req.tier];
+      const all = [...new Set([...(override ? [override] : []), ...(preferred ? [preferred] : []), ...ranked[req.tier]])];
       const now = Date.now();
       // Models in cooldown go last rather than being skipped entirely.
       const order = [...all.filter((m) => (busyUntil.get(m) ?? 0) <= now), ...all.filter((m) => (busyUntil.get(m) ?? 0) > now)];
 
-      let sawQuota = false;
-      for (const [i, model] of order.entries()) {
-        const t0 = Date.now();
-        try {
-          // The last candidate gets unlimited time so a slow-but-working model still answers.
-          const text = await call(model, req, i < order.length - 1 ? ATTEMPT_TIMEOUT_MS : undefined);
-          console.log(`[llm] ${model} ok in ${Date.now() - t0}ms (${req.tier})`);
-          return text;
-        } catch (err) {
-          const kind = classify(err);
-          if (kind === "fatal") throw err;
-          if (kind === "not_found" && model === override) configured[req.tier] = undefined;
-          if (kind === "quota") sawQuota = true;
-          busyUntil.set(model, Date.now() + COOLDOWN_MS);
-          const detail = String((err as Error)?.message ?? err).slice(0, 160);
-          console.warn(`[llm] ${model} unavailable (${kind}) after ${Date.now() - t0}ms: ${detail}`);
-        }
-      }
-      throw new LLMQuotaError(
-        sawQuota
-          ? undefined
-          : "Gemini is busy right now (high demand on the free tier). Try again in a minute.",
-      );
+      return new Promise<string>((resolve, reject) => {
+        let next = 0;
+        let running = 0;
+        let done = false;
+        let sawQuota = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const controllers: AbortController[] = [];
+
+        const finish = () => {
+          done = true;
+          clearTimeout(timer);
+          for (const c of controllers) c.abort(); // cancel the losers
+        };
+        const failAll = () => {
+          finish();
+          reject(
+            new LLMQuotaError(
+              sawQuota ? undefined : "Gemini is busy right now (high demand on the free tier). Try again in a minute.",
+            ),
+          );
+        };
+        const scheduleHedge = () => {
+          clearTimeout(timer);
+          if (next < order.length) {
+            timer = setTimeout(() => {
+              if (running < MAX_PARALLEL) launch();
+              scheduleHedge();
+            }, HEDGE_MS);
+          }
+        };
+        const launch = () => {
+          if (done || next >= order.length) return;
+          const model = order[next++];
+          running++;
+          const ctrl = new AbortController();
+          controllers.push(ctrl);
+          const t0 = Date.now();
+          call(model, req, AbortSignal.any([ctrl.signal, AbortSignal.timeout(ATTEMPT_TIMEOUT_MS)])).then(
+            (text) => {
+              if (done) return;
+              console.log(`[llm] ${model} ok in ${Date.now() - t0}ms (${req.tier})`);
+              lastGood[req.tier] = model;
+              finish();
+              resolve(text);
+            },
+            (err) => {
+              running--;
+              if (done) return;
+              const kind = classify(err);
+              if (kind === "fatal") {
+                finish();
+                reject(err);
+                return;
+              }
+              if (kind === "not_found" && model === override) configured[req.tier] = undefined;
+              if (kind === "quota") sawQuota = true;
+              if (lastGood[req.tier] === model) delete lastGood[req.tier];
+              busyUntil.set(model, Date.now() + COOLDOWN_MS);
+              const detail = String((err as Error)?.message ?? err).slice(0, 160);
+              console.warn(`[llm] ${model} unavailable (${kind}) after ${Date.now() - t0}ms: ${detail}`);
+              if (next < order.length) {
+                launch(); // fail fast: start the next model right away
+                scheduleHedge();
+              } else if (running === 0) {
+                failAll();
+              }
+            },
+          );
+        };
+        launch();
+        scheduleHedge();
+      });
     },
   };
 }

@@ -23,6 +23,17 @@ describe("pickModels", () => {
     expect(r).toEqual({ smart: "gemini-4.0-flash-preview", fast: "gemini-4.0-flash-preview" });
   });
 
+  it("ranks fallbacks: newer flash first, then lite", async () => {
+    const { rankModels } = await import("@/lib/llm/models");
+    const r = rankModels([
+      { name: "models/gemini-3.8-flash", supportedActions: gc },
+      { name: "models/gemini-3.6-flash", supportedActions: gc },
+      { name: "models/gemini-3.5-flash-lite", supportedActions: gc },
+    ]);
+    expect(r.smart).toEqual(["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]);
+    expect(r.fast).toEqual(["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash"]);
+  });
+
   it("returns nulls when nothing usable exists", () => {
     expect(pickModels([{ name: "models/text-embedding-004" }])).toEqual({ smart: null, fast: null });
   });

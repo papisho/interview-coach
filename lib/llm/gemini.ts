@@ -1,27 +1,30 @@
 import { GoogleGenAI } from "@google/genai";
-import { pickModels, type ModelInfo } from "./models";
+import { rankModels, type ModelInfo } from "./models";
 import { LLMQuotaError, type LLMProvider, type LLMRequest, type Tier } from "./types";
+
+const COOLDOWN_MS = 5 * 60 * 1000;
 
 export function geminiProvider(apiKey: string): LLMProvider {
   const ai = new GoogleGenAI({ apiKey });
-  // Explicit env overrides win; otherwise models are discovered from the API.
+  // Explicit env overrides go first; discovered models follow as fallbacks.
   const configured: Record<Tier, string | undefined> = {
     smart: process.env.GEMINI_MODEL_SMART,
     fast: process.env.GEMINI_MODEL_FAST,
   };
-  let discovered: Promise<Record<Tier, string>> | null = null;
+  const busyUntil = new Map<string, number>(); // model -> time it may be retried
+  let discovered: Promise<Record<Tier, string[]>> | null = null;
 
-  function discover(): Promise<Record<Tier, string>> {
+  function discover(): Promise<Record<Tier, string[]>> {
     if (!discovered) {
       discovered = (async () => {
         const list: ModelInfo[] = [];
         for await (const m of await ai.models.list()) {
           if (m.name) list.push({ name: m.name, supportedActions: m.supportedActions });
         }
-        const picked = pickModels(list);
-        if (!picked.smart) throw new Error("No usable Gemini text model is available for this API key.");
-        console.log(`[llm] Gemini models: smart=${picked.smart} fast=${picked.fast}`);
-        return { smart: picked.smart, fast: picked.fast ?? picked.smart };
+        const ranked = rankModels(list);
+        if (!ranked.smart.length) throw new Error("No usable Gemini text model is available for this API key.");
+        console.log(`[llm] Gemini models: smart=${ranked.smart.join(",")} fast=${ranked.fast.join(",")}`);
+        return ranked;
       })();
       discovered.catch(() => {
         discovered = null;
@@ -46,30 +49,41 @@ export function geminiProvider(apiKey: string): LLMProvider {
   return {
     name: "gemini",
     async generate(req: LLMRequest) {
-      try {
-        const override = configured[req.tier];
-        if (override) {
-          try {
-            return await call(override, req);
-          } catch (err) {
-            // A retired/misspelled override falls back to discovery instead of failing.
-            if (!isNotFound(err)) throw err;
-            console.warn(`[llm] Model "${override}" not found; discovering available models.`);
-            configured[req.tier] = undefined;
-          }
+      const ranked = await discover();
+      const override = configured[req.tier];
+      const all = [...new Set([...(override ? [override] : []), ...ranked[req.tier]])];
+      const now = Date.now();
+      // Models in cooldown go last rather than being skipped entirely.
+      const order = [...all.filter((m) => (busyUntil.get(m) ?? 0) <= now), ...all.filter((m) => (busyUntil.get(m) ?? 0) > now)];
+
+      let sawQuota = false;
+      for (const model of order) {
+        try {
+          return await call(model, req);
+        } catch (err) {
+          const kind = classify(err);
+          if (kind === "fatal") throw err;
+          if (kind === "not_found" && model === override) configured[req.tier] = undefined;
+          if (kind === "quota") sawQuota = true;
+          busyUntil.set(model, Date.now() + COOLDOWN_MS);
+          console.warn(`[llm] ${model} unavailable (${kind}); trying next model.`);
         }
-        return await call((await discover())[req.tier], req);
-      } catch (err) {
-        const status = (err as { status?: number }).status;
-        const msg = String((err as Error).message ?? err);
-        if (status === 429 || /RESOURCE_EXHAUSTED|"code":\s*429/.test(msg)) throw new LLMQuotaError();
-        throw err;
       }
+      throw new LLMQuotaError(
+        sawQuota
+          ? undefined
+          : "Gemini is busy right now (high demand on the free tier). Try again in a minute.",
+      );
     },
   };
 }
 
-function isNotFound(err: unknown): boolean {
+/** quota/busy/not_found are retried on the next model; anything else is a real error. */
+function classify(err: unknown): "quota" | "busy" | "not_found" | "fatal" {
   const status = (err as { status?: number }).status;
-  return status === 404 || /NOT_FOUND|"code":\s*404/.test(String((err as Error)?.message ?? err));
+  const msg = String((err as Error)?.message ?? err);
+  if (status === 429 || /RESOURCE_EXHAUSTED|"code":\s*429/.test(msg)) return "quota";
+  if (status === 503 || status === 500 || /UNAVAILABLE|"code":\s*50[03]|overloaded|high demand/i.test(msg)) return "busy";
+  if (status === 404 || /NOT_FOUND|"code":\s*404/.test(msg)) return "not_found";
+  return "fatal";
 }

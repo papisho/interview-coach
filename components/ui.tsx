@@ -45,7 +45,7 @@ export function ErrorNote({ error }: { error: unknown }) {
     e.code === "no_ai"
       ? "Add GEMINI_API_KEY to .env.local (free key at aistudio.google.com), then restart the dev server."
       : e.code === "quota"
-        ? "Gemini free-tier limit reached. Wait a minute, or try again tomorrow for the daily limit."
+        ? "Wait a minute and try again. If it keeps happening, you may have hit the free daily limit (it resets at midnight Pacific)."
         : null;
   return (
     <div className="rounded-xl border border-[#f1c9c5] bg-[#fdf1f0] px-4 py-3 text-sm text-bad">

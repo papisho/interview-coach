@@ -1,10 +1,12 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { rankModels, type ModelInfo } from "./models";
 import { LLMQuotaError, type LLMProvider, type LLMRequest, type Tier } from "./types";
 
 const COOLDOWN_MS = 5 * 60 * 1000;
-// An overloaded model can take ~35s just to say it is busy; give up sooner and try the next one.
-const ATTEMPT_TIMEOUT_MS = 25_000;
+// An overloaded model can take ~35s just to say it is busy; cap each attempt and try the next one.
+const ATTEMPT_TIMEOUT_MS = 45_000;
+// Interview answers need speed more than deep reasoning; keep thinking short.
+const THINKING: Record<Tier, ThinkingLevel> = { smart: ThinkingLevel.LOW, fast: ThinkingLevel.MINIMAL };
 
 export function geminiProvider(apiKey: string): LLMProvider {
   const ai = new GoogleGenAI({ apiKey });
@@ -14,6 +16,7 @@ export function geminiProvider(apiKey: string): LLMProvider {
     fast: process.env.GEMINI_MODEL_FAST,
   };
   const busyUntil = new Map<string, number>(); // model -> time it may be retried
+  const noThinkingConfig = new Set<string>(); // models that reject thinkingLevel
   let discovered: Promise<Record<Tier, string[]>> | null = null;
 
   function discover(): Promise<Record<Tier, string[]>> {
@@ -35,12 +38,27 @@ export function geminiProvider(apiKey: string): LLMProvider {
     return discovered;
   }
 
-  async function call(model: string, req: LLMRequest, timeoutMs?: number) {
+  async function call(model: string, req: LLMRequest, timeoutMs?: number): Promise<string> {
+    const useThinking = !noThinkingConfig.has(model);
+    try {
+      return await send(model, req, timeoutMs, useThinking);
+    } catch (err) {
+      // Older models don't accept thinkingLevel: remember that and retry without it.
+      if (useThinking && /thinking/i.test(String((err as Error)?.message)) && (err as { status?: number }).status === 400) {
+        noThinkingConfig.add(model);
+        return send(model, req, timeoutMs, false);
+      }
+      throw err;
+    }
+  }
+
+  async function send(model: string, req: LLMRequest, timeoutMs: number | undefined, thinking: boolean) {
     const res = await ai.models.generateContent({
       model,
       contents: req.prompt,
       config: {
         ...(timeoutMs ? { abortSignal: AbortSignal.timeout(timeoutMs) } : {}),
+        ...(thinking ? { thinkingConfig: { thinkingLevel: THINKING[req.tier] } } : {}),
         systemInstruction: req.system,
         temperature: req.temperature ?? 0.7,
         ...(req.jsonSchema ? { responseMimeType: "application/json", responseJsonSchema: req.jsonSchema } : {}),

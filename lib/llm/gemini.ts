@@ -8,6 +8,8 @@ const COOLDOWN_MS = 5 * 60 * 1000;
 const HEDGE_MS = 12_000;
 const MAX_PARALLEL = 3;
 const ATTEMPT_TIMEOUT_MS = 120_000;
+// Stick with a model that answered for a while, then retry the stronger ones.
+const PREFER_MS = 10 * 60 * 1000;
 // Interview answers need speed more than deep reasoning; keep thinking short.
 const THINKING: Record<Tier, ThinkingLevel> = { smart: ThinkingLevel.LOW, fast: ThinkingLevel.MINIMAL };
 
@@ -20,7 +22,7 @@ export function geminiProvider(apiKey: string): LLMProvider {
   };
   const busyUntil = new Map<string, number>(); // model -> time it may be retried
   const noThinkingConfig = new Set<string>(); // models that reject thinkingLevel
-  const lastGood: Partial<Record<Tier, string>> = {}; // model that answered most recently
+  const lastGood: Partial<Record<Tier, { model: string; at: number }>> = {}; // most recent winner
   let discovered: Promise<Record<Tier, string[]>> | null = null;
 
   function discover(): Promise<Record<Tier, string[]>> {
@@ -76,7 +78,8 @@ export function geminiProvider(apiKey: string): LLMProvider {
     async generate(req: LLMRequest) {
       const ranked = await discover();
       const override = configured[req.tier];
-      const preferred = lastGood[req.tier];
+      const lg = lastGood[req.tier];
+      const preferred = lg && Date.now() - lg.at < PREFER_MS ? lg.model : undefined;
       const all = [...new Set([...(override ? [override] : []), ...(preferred ? [preferred] : []), ...ranked[req.tier]])];
       const now = Date.now();
       // Models in cooldown go last rather than being skipped entirely.
@@ -123,7 +126,7 @@ export function geminiProvider(apiKey: string): LLMProvider {
             (text) => {
               if (done) return;
               console.log(`[llm] ${model} ok in ${Date.now() - t0}ms (${req.tier})`);
-              lastGood[req.tier] = model;
+              lastGood[req.tier] = { model, at: Date.now() };
               finish();
               resolve(text);
             },
@@ -138,7 +141,7 @@ export function geminiProvider(apiKey: string): LLMProvider {
               }
               if (kind === "not_found" && model === override) configured[req.tier] = undefined;
               if (kind === "quota") sawQuota = true;
-              if (lastGood[req.tier] === model) delete lastGood[req.tier];
+              if (lastGood[req.tier]?.model === model) delete lastGood[req.tier];
               busyUntil.set(model, Date.now() + COOLDOWN_MS);
               const detail = String((err as Error)?.message ?? err).slice(0, 160);
               console.warn(`[llm] ${model} unavailable (${kind}) after ${Date.now() - t0}ms: ${detail}`);
